@@ -22,11 +22,14 @@ const ABRE = '<!--';
 const ABRE_NEUTRO = '‹!--';
 
 /** Bloque de código con un texto del plan. Como en el plan, lo que no se ve sale escrito, salvo el tabulador; las líneas no se parten. */
-function bloqueLiteral(texto: string): string {
+export function bloqueLiteral(texto: string): string {
   const limpio = texto.split('\t').map(hacerVisible).join('\t').replaceAll(ABRE, ABRE_NEUTRO);
   const v = valla(limpio);
   return `${v}text\n${limpio}\n${v}`;
 }
+
+/** Deshace el cambio de bloqueLiteral en los comentarios HTML: el texto vuelve a ser el que se escribió. */
+export const restaurarLiteral = (texto: string): string => texto.replaceAll(ABRE_NEUTRO, ABRE);
 
 const lista = (titulo: string, elementos: string[]) =>
   (elementos.length > 0 ? ['', `${titulo}:`, '', bloqueLiteral(elementos.map(x => `- ${x}`).join('\n'))] : []);
@@ -80,7 +83,7 @@ export function leerTarea(issue: Issue, appLogin: string): { especificacion: num
 /** El cuerpo de una tarea como lo lee el implementador: sin el marcador y con los comentarios HTML del plan como estaban. */
 export function textoTarea(cuerpo: string): string {
   if (!leerMarcadorTarea(cuerpo)) return cuerpo;
-  return normalizar(cuerpo).replace(/<!--[^\n]*-->$/, '').trimEnd().replaceAll(ABRE_NEUTRO, ABRE);
+  return restaurarLiteral(normalizar(cuerpo).replace(/<!--[^\n]*-->$/, '').trimEnd());
 }
 
 function esIndice(v: unknown): v is RefTarea[] {

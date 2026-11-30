@@ -5,6 +5,7 @@ import { sinMarcadorPlan } from '../lib/plan.js';
 import { ramaDeTarea } from '../lib/publicacion.js';
 import type { Tarea } from '../lib/roles.js';
 import { textoTarea } from '../lib/tareas.js';
+import { esRevision, textoRevision } from '../lib/veredicto.js';
 import { crearPermisoDe, puedeEscribir } from './permisos-io.js';
 
 export async function reunirTarea(gh: ClienteGitHub, p: { issue: number; etiqueta: string; appLogin: string }): Promise<Tarea> {
@@ -20,11 +21,17 @@ export async function reunirTarea(gh: ClienteGitHub, p: { issue: number; etiquet
 
   const comentarios: Tarea['comentarios'] = [];
   for (const t of textos) {
-    const cuerpo = sinMarcadorPlan(t.cuerpo);
+    const sinPlan = sinMarcadorPlan(t.cuerpo);
+    // La revisión llega tal como la escribió el revisor. Su marcador lo puede copiar cualquiera.
+    const revision = t.autor === p.appLogin && esRevision(sinPlan);
+    const cuerpo = revision ? textoRevision(sinPlan) : sinPlan;
     if (!cuerpo.trim()) continue;
     // Las transiciones son el registro de la factory: no le dicen nada al agente.
     if (t.autor === p.appLogin && t.cuerpo.includes('<!-- factory:transicion ')) continue;
-    if (puedeEscribir(await permisoDe(t.autor))) comentarios.push({ autor: t.autor, cuerpo });
+    if (!puedeEscribir(await permisoDe(t.autor))) continue;
+    // Solo la última revisión es imprescindible.
+    if (revision) for (const c of comentarios) delete c.fija;
+    comentarios.push(revision ? { autor: t.autor, cuerpo, fija: true } : { autor: t.autor, cuerpo });
   }
   const cuerpo = issue.autor === p.appLogin ? textoTarea(issue.cuerpo) : issue.cuerpo;
   return { issue: p.issue, etiqueta: p.etiqueta, titulo: issue.titulo, cuerpo, comentarios };

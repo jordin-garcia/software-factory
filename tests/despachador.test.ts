@@ -29,9 +29,12 @@ const PARES = [
     rol: 'implementador', agente: 'implementar-agente', publicar: 'implementar-publicar', artefacto: 'implementacion',
     etiquetas: ['factory:implementar', 'factory:cambios-pedidos'],
   },
+  { rol: 'revisor', agente: 'revisar-agente', publicar: 'revisar-publicar', artefacto: 'revision', etiquetas: ['factory:en-revision'] },
 ];
 /** El paso que no lleva agente: no gasta cupo ni recibe el token de Claude. */
 const CREAR = 'crear-tareas';
+/** Consultivo y sin agente: tampoco gasta cupo. */
+const EXTERNO = 'revisar-externo';
 /** Los trabajos que cambian el issue y dejan un resumen. */
 const PUBLICACIONES = [...PARES.map(p => p.publicar), CREAR];
 const ESTADOS = [...ETIQUETAS.map(e => e.nombre), 'bug'];
@@ -41,11 +44,13 @@ interface Contexto {
   evento?: string; etiqueta?: string; accion?: string; needs?: Record<string, Resultado>; pasos?: Record<string, Record<string, string>>;
   /** Una persona canceló el run entero. */
   cancelado?: boolean;
+  /** La salida `externo` de la guardia. */
+  externo?: string;
 }
 
 /** Evalúa un `if` de los flujos. Sin función de estado, GitHub añade success(): que no falle ni se salte nada de lo que necesita. */
 function corre(condicion: string | undefined, c: Contexto): boolean {
-  const needs = Object.fromEntries(Object.entries(c.needs ?? {}).map(([n, result]) => [n, { result, outputs: { accion: c.accion ?? '' } }]));
+  const needs = Object.fromEntries(Object.entries(c.needs ?? {}).map(([n, result]) => [n, { result, outputs: { accion: c.accion ?? '', externo: c.externo ?? '' } }]));
   const steps = Object.fromEntries(Object.entries(c.pasos ?? {}).map(([n, outputs]) => [n, { outputs }]));
   const github = { event_name: c.evento ?? 'issues', event: { label: { name: c.etiqueta ?? '' } } };
   const js = (condicion ?? 'success()').replace(/\b(needs|steps)\.([\w-]+)/g, '$1["$2"]');
@@ -65,7 +70,19 @@ describe('trabajos del despachador', () => {
 
   test('están los trabajos del plan', () =>
     expect(Object.keys(despachador.jobs).toSorted()).toEqual(
-      ['crear-tareas', 'guardia', 'implementar-agente', 'implementar-publicar', 'planificar-agente', 'planificar-publicar', 'registrar']));
+      [
+        'crear-tareas', 'guardia', 'implementar-agente', 'implementar-publicar', 'planificar-agente', 'planificar-publicar', 'registrar',
+        'revisar-agente', 'revisar-externo', 'revisar-publicar',
+      ]));
+
+  // Publicar factory/revisor dispara el evento status, y comentar o fusionar, otros.
+  test.each(['status', 'pull_request_target', 'pull_request_review', 'workflow_run', 'schedule'])('el evento %s no lanza ningún trabajo', evento => {
+    expect(corre(despachador.jobs.guardia.if, { evento })).toBe(false);
+    for (const [nombre, t] of trabajos.filter(([n]) => n !== 'guardia')) {
+      const needs = Object.fromEntries(necesita(t).map(n => [n, 'skipped'] as [string, Resultado]));
+      expect([nombre, corre(t.if, { evento, needs })]).toEqual([nombre, false]);
+    }
+  });
 
   // Los PR no llegan a estos trabajos: ni de un fork ni del propio repositorio.
   test('la guardia solo corre con eventos de issues y los demás dependen de ella', () => {
@@ -81,7 +98,19 @@ describe('trabajos del despachador', () => {
   test('la guardia pasa su decisión a los demás', () =>
     expect(despachador.jobs.guardia.outputs).toMatchObject({
       accion: '${{ steps.guardia.outputs.accion }}', issue: '${{ steps.guardia.outputs.issue }}',
+      momento: '${{ steps.tarea.outputs.momento }}', externo: '${{ steps.tarea.outputs.externo }}',
     }));
+
+  test('y la toma del paso que reúne la tarea', () =>
+    expect(despachador.jobs.guardia.steps.find(s => s.id === 'tarea')!.run).toContain('preparar-tarea.ts'));
+
+  // El estado de commit es para retirar el veredicto anterior cuando se vuelve a pedir una revisión.
+  test('el token de la guardia solo escribe en issues y en el estado del commit', () => {
+    const token = despachador.jobs.guardia.steps.find(s => s.uses?.startsWith('actions/create-github-app-token@'))!;
+    expect(Object.entries(token.with!).filter(([k]) => k.startsWith('permission-')).toSorted()).toEqual([
+      ['permission-contents', 'read'], ['permission-issues', 'write'], ['permission-metadata', 'read'], ['permission-pull-requests', 'read'], ['permission-statuses', 'write'],
+    ]);
+  });
 
   test('ningún texto del evento se interpola en un comando', () => {
     for (const [, t] of trabajos) for (const s of t.steps) expect(s.run ?? '').not.toContain('${{');
@@ -126,6 +155,16 @@ describe('qué dispara cada etiqueta', () => {
     expect(corre(t.if, { etiqueta: etiquetas[0], accion: 'ejecutar', needs: { guardia: 'failure' } })).toBe(false);
   });
 
+  // Lo que pone el revisor: pedir cambios lanza un implementador y nada más; aprobar, bloquear o pausar no lanza nada.
+  test.each([
+    ['factory:cambios-pedidos', ['implementar-agente']], ['factory:esperando-aprobacion', []], ['factory:bloqueada', []], ['factory:en-pausa', []],
+  ])('%s lanza %j después de la guardia', (etiqueta, esperados) => {
+    const lanzados = trabajos.filter(([n, t]) => n !== 'guardia' && n !== 'registrar' && corre(t.if, {
+      etiqueta, accion: 'ejecutar', needs: Object.fromEntries(necesita(t).map(x => [x, x === 'guardia' ? 'success' : 'skipped'] as [string, Resultado])),
+    })).map(([n]) => n);
+    expect(lanzados).toEqual(esperados);
+  });
+
   // La guardia reúne el texto: sin él, el trabajo de agente no tiene nada que leer.
   test('la guardia reúne y sube el texto para todos los agentes, y solo para ellos', () => {
     const pasos = despachador.jobs.guardia.steps.filter(s => /preparar-tarea|upload-artifact/.test(`${s.run} ${s.uses}`));
@@ -142,7 +181,7 @@ describe('qué dispara cada etiqueta', () => {
 
 describe('trabajos de agente', () => {
   test('son los de los roles, y ningún otro trabajo recibe el token de Claude', () =>
-    expect(deAgente.map(([n]) => n).toSorted()).toEqual(['implementar-agente', 'planificar-agente']));
+    expect(deAgente.map(([n]) => n).toSorted()).toEqual(['implementar-agente', 'planificar-agente', 'revisar-agente']));
 
   test.each(deAgente)('%s no recibe ningún token de GitHub ni la clave de la aplicación', (_, t) =>
     expect(texto(t)).not.toMatch(/FACTORY_APP_PRIVATE_KEY|create-github-app-token|GITHUB_TOKEN|GH_TOKEN|github\.token|app_client_id/));
@@ -308,10 +347,116 @@ describe('trabajos de publicación', () => {
     expect(Object.entries(token.with!).filter(([k]) => k.startsWith('permission-'))).toEqual([['permission-issues', 'write']]);
   });
 
+  // Comentar en el PR, leer y cambiar el issue, publicar el estado del commit y leer la configuración de main. No puede escribir código.
+  test('el token de quien publica un veredicto tiene solo lo suyo', () => {
+    const token = despachador.jobs['revisar-publicar'].steps.find(s => s.uses?.startsWith('actions/create-github-app-token@'))!;
+    expect(Object.entries(token.with!).filter(([k]) => k.startsWith('permission-')).toSorted()).toEqual([
+      ['permission-contents', 'read'], ['permission-issues', 'write'], ['permission-pull-requests', 'write'], ['permission-statuses', 'write'],
+    ]);
+  });
+
+  test('revisar-publicar publica el veredicto del commit que leyó el agente', () => {
+    const t = despachador.jobs['revisar-publicar'];
+    const paso = t.steps.find(s => s.run?.includes('publicar-veredicto.ts'))!;
+    expect(paso.env).toEqual({
+      GH_TOKEN: '${{ steps.token.outputs.token }}', FACTORY_APP_LOGIN: '${{ inputs.app_login }}',
+      ISSUE: '${{ needs.guardia.outputs.issue }}', ETIQUETA: '${{ github.event.label.name }}',
+      MOMENTO: '${{ needs.guardia.outputs.momento }}', SHA: '${{ needs.revisar-agente.outputs.sha }}',
+      CANCELADO: "${{ needs.revisar-agente.result == 'cancelled' && '--cancelado' || '' }}",
+    });
+    expect(paso.run).toContain('--sha "$SHA" --momento "$MOMENTO" --externo "$RUNNER_TEMP/externo/externo.json"');
+    expect(despachador.jobs['revisar-agente'].outputs?.sha).toBe('${{ steps.revision.outputs.sha }}');
+  });
+
+  // Entre la guardia y el agente está el revisor externo: si se cancela ahí, el agente ni empieza.
+  test('si se cancela el run antes de que el agente empiece, también responde', () =>
+    expect(corre(despachador.jobs['revisar-publicar'].if, {
+      etiqueta: 'factory:en-revision', accion: 'ejecutar', needs: { guardia: 'success', 'revisar-agente': 'skipped' }, cancelado: true,
+    })).toBe(true));
+
   test('planificar-publicar publica el plan e implementar-publicar el parche', () => {
     expect(texto(despachador.jobs['planificar-publicar'])).toContain('publicar-plan.ts');
     expect(texto(despachador.jobs['implementar-publicar'])).toContain('publicar-pr.ts');
   });
+});
+
+describe('revisar-agente', () => {
+  const t = despachador.jobs['revisar-agente'];
+  const con = (resto: Contexto) => corre(t.if, { etiqueta: 'factory:en-revision', accion: 'ejecutar', ...resto });
+
+  test('espera a la guardia y al revisor externo', () => expect(necesita(t)).toEqual(['guardia', EXTERNO]));
+
+  // Es consultivo: sin él, la revisión sigue.
+  test.each(['success', 'failure', 'cancelled', 'skipped'] as const)('corre aunque el revisor externo acabe en %s', externo =>
+    expect(con({ needs: { guardia: 'success', [EXTERNO]: externo } })).toBe(true));
+  test.each(['failure', 'cancelled', 'skipped'] as const)('no corre si la guardia acaba en %s', guardia =>
+    expect(con({ needs: { guardia, [EXTERNO]: 'skipped' } })).toBe(false));
+  test('si una persona cancela el run, no corre', () =>
+    expect(con({ needs: { guardia: 'success', [EXTERNO]: 'skipped' }, cancelado: true })).toBe(false));
+
+  // La rama la escribió un agente: no se clona con una acción, no se instala y no se ejecuta nada de ella.
+  test('no clona el producto: solo lo prepara el script de la factory', () =>
+    expect(t.steps.filter(s => s.uses?.startsWith('actions/checkout@')).map(s => s.with?.path)).toEqual(['.factory-src']));
+
+  test('solo ejecuta los scripts de la factory, y en este orden', () => {
+    expect(t.steps.flatMap(s => s.run ?? [])).toEqual([
+      'npm ci',
+      'npx tsx scripts/cli/preparar-agente.ts',
+      'npx tsx scripts/cli/preparar-revision.ts --issue "$ISSUE" --producto "$GITHUB_WORKSPACE/producto" --tarea "$RUNNER_TEMP/tarea/tarea.json" --externo "$RUNNER_TEMP/externo/externo.json"',
+      'npx tsx scripts/cli/ejecutar-rol.ts revisor --tarea "$RUNNER_TEMP/tarea/tarea.json" --producto "$GITHUB_WORKSPACE/producto" --salida "$RUNNER_TEMP/revision"',
+    ]);
+    for (const s of t.steps.filter(x => x.run)) expect(s['working-directory']).toBe('.factory-src');
+    expect(t.steps.find(s => s.id === 'revision')!.run).toContain('preparar-revision.ts');
+  });
+
+  test('solo usa acciones conocidas', () =>
+    expect(t.steps.flatMap(s => s.uses?.split('@')[0] ?? [])).toEqual([
+      'actions/checkout', 'actions/setup-node', 'actions/download-artifact', 'actions/download-artifact', 'actions/upload-artifact',
+    ]));
+
+  test('no tiene nada más: ni entorno, ni servicios, ni contenedor', () =>
+    expect(Object.keys(t).toSorted()).toEqual(['concurrency', 'if', 'needs', 'outputs', 'permissions', 'runs-on', 'steps', 'timeout-minutes']));
+
+  test('lo que dejó el revisor externo es opcional', () => {
+    const bajada = t.steps.filter(s => s.uses?.startsWith('actions/download-artifact@'))[1];
+    expect(bajada).toMatchObject({ 'continue-on-error': true, with: { name: 'externo', path: '${{ runner.temp }}/externo' } });
+    expect(bajada.if).toBe("needs.revisar-externo.result == 'success'");
+  });
+
+  // Al relanzar puede quedar el artefacto de otro intento: se dice que lo hubo solo si el agente lo leyó.
+  test('quien publica solo usa el revisor externo que leyó el agente', () => {
+    expect(t.outputs?.externo).toBe('${{ needs.revisar-externo.result }}');
+    const bajada = despachador.jobs['revisar-publicar'].steps.filter(s => s.uses?.startsWith('actions/download-artifact@'))[1];
+    expect(bajada.if).toBe("needs.revisar-agente.outputs.externo == 'success'");
+    expect(bajada).toMatchObject({ 'continue-on-error': true, with: { name: 'externo', path: '${{ runner.temp }}/externo' } });
+  });
+});
+
+describe('revisar-externo', () => {
+  const t = despachador.jobs[EXTERNO];
+  const con = (externo: string, resto: Contexto = {}) =>
+    corre(t.if, { etiqueta: 'factory:en-revision', accion: 'ejecutar', needs: { guardia: 'success' }, externo, ...resto });
+
+  // Con `revisorExterno: "ninguno"`, la guardia dice que no hay.
+  test.each([['true', true], ['false', false], ['', false]])('si la guardia dice externo=%j, corre: %s', (externo, esperado) => expect(con(externo)).toBe(esperado));
+  test.each(ESTADOS)('con %s solo corre si es en-revision', etiqueta => expect(con('true', { etiqueta })).toBe(etiqueta === 'factory:en-revision'));
+  test.each(['ignorar', 'bloquear', 'esperar', ''])('si la guardia decide %j no corre', accion => expect(con('true', { accion })).toBe(false));
+  test('si la guardia falla, no corre', () => expect(con('true', { needs: { guardia: 'failure' } })).toBe(false));
+
+  test('no recibe el token de Claude, ni clona ni ejecuta nada del producto', () => {
+    expect(texto(t)).not.toMatch(/CLAUDE_CODE|ejecutar-rol|preparar-agente|producto|\.deps/);
+    expect(t.steps.flatMap(s => s.run ?? [])).toEqual([
+      'npm ci', 'npx tsx scripts/cli/revisor-externo.ts --issue "$ISSUE" --salida "$RUNNER_TEMP/externo/externo.json"',
+    ]);
+  });
+
+  test('su token solo puede pedir la revisión', () => {
+    const token = t.steps.find(s => s.uses?.startsWith('actions/create-github-app-token@'))!;
+    expect(Object.entries(token.with!).filter(([k]) => k.startsWith('permission-'))).toEqual([['permission-contents', 'read'], ['permission-pull-requests', 'write']]);
+  });
+
+  test('solo sube lo suyo', () =>
+    expect(t.steps.at(-1)!.with).toEqual({ name: 'externo', path: '${{ runner.temp }}/externo', 'retention-days': 1, overwrite: true }));
 });
 
 describe('crear-tareas', () => {
@@ -424,7 +569,11 @@ describe('registrar', () => {
 
 // Con esa variable, los comandos del agente pueden escribir fuera del proyecto (docs/supuestos.md, Tarea 12).
 describe('sandbox', () => {
-  const fuentes = ['.github/workflows', 'scripts/cli', 'scripts/lib'].flatMap(d => readdirSync(d).map(n => `${d}/${n}`));
+  const fuentes = ['.github/workflows', 'scripts'].flatMap(d => readdirSync(d, { recursive: true, withFileTypes: true })
+    .filter(f => f.isFile()).map(f => `${f.parentPath}/${f.name}`.replaceAll('\\', '/')));
+
+  test('mira también las subcarpetas', () =>
+    expect(fuentes).toEqual(expect.arrayContaining(['.github/workflows/despachador.yml', 'scripts/cli/ejecutar-rol.ts', 'scripts/lib/revisor-externo/indice.ts'])));
 
   test.each(fuentes)('%s no activa CLAUDE_CODE_SUBPROCESS_ENV_SCRUB', ruta =>
     expect(readFileSync(ruta, 'utf8')).not.toMatch(/SUBPROCESS_ENV_SCRUB['"]?\s*[:=]/));

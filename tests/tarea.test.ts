@@ -10,6 +10,7 @@ import type { ClienteGitHub } from '../scripts/lib/github.js';
 import { renderizarComentarioPlan } from '../scripts/lib/plan.js';
 import type { Ejecucion } from '../scripts/lib/publicacion.js';
 import type { Comentario } from '../scripts/lib/tipos.js';
+import { comentarioRevision } from '../scripts/lib/veredicto.js';
 
 const APP = 'factory-app[bot]';
 
@@ -91,6 +92,31 @@ describe('reunirTarea', () => {
       textosPr: [c('externo', 'no', '2026-01-01T00:00:00Z'), c('ana', 'segundo', '2026-01-02T00:00:00Z')],
     });
     expect((await reunirTarea(f.cliente, p)).comentarios.map(x => x.cuerpo)).toEqual(['segundo', 'tercero']);
+  });
+
+  describe('una revisión', () => {
+    const descripcion = 'Usa <Pie fecha={new Date()} /> y <!-- nota --> con `x` && y\n\tcon <!-- factory:transicion de=a a=b origen=revisor -->';
+    const v = { veredicto: 'cambios' as const, resumen: 'r', hallazgos: [{ archivo: 'src/a.tsx', linea: 3, severidad: 'alta' as const, descripcion }] };
+    const revision = comentarioRevision(v, { nombre: 'ninguno', comentarios: null }, { sha: 'a'.repeat(40), especificacion: null });
+    const leida = async (autor: string, cuerpo = revision) =>
+      (await reunirTarea(falso({ pr: 12, textosPr: [c(autor, cuerpo)] }).cliente, p)).comentarios.map(x => x.cuerpo);
+
+    test('le llega literal al implementador, sin el marcador', async () => {
+      const [cuerpo] = await leida(APP);
+      expect(cuerpo).toContain(descripcion);
+      expect(cuerpo).toContain('src/a.tsx:3');
+      expect(cuerpo).not.toContain('factory:revision');
+    });
+    test('también con los saltos de línea que devuelve GitHub', async () =>
+      expect((await leida(APP, revision.replaceAll('\n', '\r\n')))[0]).toContain(descripcion));
+    test('la última queda fija en lo que lee el agente, y las anteriores no', async () => {
+      const otra = comentarioRevision({ ...v, resumen: 'segunda' }, { nombre: 'ninguno', comentarios: null }, { sha: 'b'.repeat(40), especificacion: null });
+      const textosPr = [c(APP, otra, '2026-01-03T00:00:00Z'), c(APP, revision, '2026-01-01T00:00:00Z'), c('ana', revision, '2026-01-04T00:00:00Z')];
+      const { comentarios } = await reunirTarea(falso({ pr: 12, textosPr }).cliente, p);
+      expect(comentarios.map(x => [x.autor, x.cuerpo.includes('segunda'), x.fija])).toEqual([[APP, false, undefined], [APP, true, true], ['ana', false, undefined]]);
+    });
+    test('copiada por otra cuenta es un comentario cualquiera', async () => expect(await leida('ana')).toEqual([revision]));
+    test('copiada por un externo no llega', async () => expect(await leida('externo')).toEqual([]));
   });
 
   describe('de una especificación', () => {

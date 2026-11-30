@@ -51,6 +51,8 @@ jobs:
       accion: ${{ steps.guardia.outputs.accion }}
       issue: ${{ steps.guardia.outputs.issue }}
       tipo: ${{ steps.guardia.outputs.tipo }}
+      momento: ${{ steps.tarea.outputs.momento }}
+      externo: ${{ steps.tarea.outputs.externo }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,9 +70,11 @@ jobs:
         with:
           client-id: ${{ inputs.app_client_id }}
           private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-contents: read
           permission-issues: write
           permission-metadata: read
           permission-pull-requests: read
+          permission-statuses: write
       - id: guardia
         working-directory: .factory-src
         env:
@@ -80,11 +84,12 @@ jobs:
           FACTORY_ZONA_HORARIA: ${{ inputs.zona_horaria }}
           FACTORY_APP_LOGIN: ${{ inputs.app_login }}
         run: npx tsx scripts/cli/guardia.ts
-      - name: Reunir el texto de la tarea
+      - id: tarea
+        name: Reunir el texto de la tarea
         if: >-
           steps.guardia.outputs.accion == 'ejecutar' &&
           (github.event.label.name == 'factory:lista' || github.event.label.name == 'factory:implementar' ||
-          github.event.label.name == 'factory:cambios-pedidos')
+          github.event.label.name == 'factory:cambios-pedidos' || github.event.label.name == 'factory:en-revision')
         working-directory: .factory-src
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
@@ -95,7 +100,7 @@ jobs:
       - if: >-
           steps.guardia.outputs.accion == 'ejecutar' &&
           (github.event.label.name == 'factory:lista' || github.event.label.name == 'factory:implementar' ||
-          github.event.label.name == 'factory:cambios-pedidos')
+          github.event.label.name == 'factory:cambios-pedidos' || github.event.label.name == 'factory:en-revision')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tarea
@@ -371,14 +376,183 @@ jobs:
           retention-days: 1
           overwrite: true
 
+  # Consultivo, sin agente ni cupo. Con `revisorExterno: "ninguno"` no corre, y si falla la revisión sigue sin él.
+  revisar-externo:
+    needs: guardia
+    if: >-
+      needs.guardia.outputs.accion == 'ejecutar' && github.event.label.name == 'factory:en-revision' &&
+      needs.guardia.outputs.externo == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: jordin-garcia/software-factory
+          ref: ${{ inputs.version_factory }}
+          path: .factory-src
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: .factory-src
+      - id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ inputs.app_client_id }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-contents: read
+          permission-pull-requests: write
+      - name: Pedir la revisión externa
+        working-directory: .factory-src
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          ISSUE: ${{ needs.guardia.outputs.issue }}
+        run: npx tsx scripts/cli/revisor-externo.ts --issue "$ISSUE" --salida "$RUNNER_TEMP/externo/externo.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: externo
+          path: ${{ runner.temp }}/externo
+          retention-days: 1
+          overwrite: true
+
+  # El revisor solo lee, y no ejecuta nada. La rama la escribió un agente: preparar-revision.ts la deja en archivos, sin que
+  # decida nada, junto a los de main, de donde salen las reglas del proyecto.
+  revisar-agente:
+    needs: [guardia, revisar-externo]
+    if: >-
+      !cancelled() && needs.guardia.result == 'success' && needs.guardia.outputs.accion == 'ejecutar' &&
+      github.event.label.name == 'factory:en-revision'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    concurrency:
+      group: factory-agente-${{ github.repository }}
+      cancel-in-progress: false
+    outputs:
+      sha: ${{ steps.revision.outputs.sha }}
+      externo: ${{ needs.revisar-externo.result }}
+      intento: ${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: jordin-garcia/software-factory
+          ref: ${{ inputs.version_factory }}
+          path: .factory-src
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: .factory-src
+      - name: Instalar Claude Code y su sandbox
+        working-directory: .factory-src
+        run: npx tsx scripts/cli/preparar-agente.ts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tarea
+          path: ${{ runner.temp }}/tarea
+      - if: needs.revisar-externo.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: externo
+          path: ${{ runner.temp }}/externo
+      - id: revision
+        name: Preparar lo que lee el revisor
+        working-directory: .factory-src
+        env:
+          ISSUE: ${{ needs.guardia.outputs.issue }}
+        run: >-
+          npx tsx scripts/cli/preparar-revision.ts --issue "$ISSUE" --producto "$GITHUB_WORKSPACE/producto"
+          --tarea "$RUNNER_TEMP/tarea/tarea.json" --externo "$RUNNER_TEMP/externo/externo.json"
+      - name: Ejecutar el revisor
+        working-directory: .factory-src
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: >-
+          npx tsx scripts/cli/ejecutar-rol.ts revisor --tarea "$RUNNER_TEMP/tarea/tarea.json"
+          --producto "$GITHUB_WORKSPACE/producto" --salida "$RUNNER_TEMP/revision"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: revision-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/revision
+          retention-days: 1
+
+  # También si el agente falló o se canceló, si la guardia falló después de decidir, o si se canceló el run antes de que el agente
+  # empezara: la tarea no se queda a medias.
+  revisar-publicar:
+    needs: [guardia, revisar-agente]
+    if: >-
+      always() && needs.guardia.outputs.accion == 'ejecutar' && github.event.label.name == 'factory:en-revision' &&
+      (needs.revisar-agente.result != 'skipped' || needs.guardia.result == 'failure' || cancelled())
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: jordin-garcia/software-factory
+          ref: ${{ inputs.version_factory }}
+          path: .factory-src
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: .factory-src
+      - name: Descargar el trabajo del agente
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: revision-${{ needs.revisar-agente.outputs.intento }}
+          path: ${{ runner.temp }}/revision
+      - if: needs.revisar-agente.outputs.externo == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: externo
+          path: ${{ runner.temp }}/externo
+      - id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ inputs.app_client_id }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-contents: read
+          permission-issues: write
+          permission-pull-requests: write
+          permission-statuses: write
+      - name: Publicar el veredicto
+        working-directory: .factory-src
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          FACTORY_APP_LOGIN: ${{ inputs.app_login }}
+          ISSUE: ${{ needs.guardia.outputs.issue }}
+          ETIQUETA: ${{ github.event.label.name }}
+          MOMENTO: ${{ needs.guardia.outputs.momento }}
+          SHA: ${{ needs.revisar-agente.outputs.sha }}
+          CANCELADO: ${{ needs.revisar-agente.result == 'cancelled' && '--cancelado' || '' }}
+        run: >-
+          npx tsx scripts/cli/publicar-veredicto.ts --issue "$ISSUE" --etiqueta "$ETIQUETA"
+          --entrada "$RUNNER_TEMP/revision" --resumen "$RUNNER_TEMP/resumen.json" --sha "$SHA" --momento "$MOMENTO"
+          --externo "$RUNNER_TEMP/externo/externo.json" ${CANCELADO:+"$CANCELADO"}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: resumen
+          path: ${{ runner.temp }}/resumen.json
+          retention-days: 1
+          overwrite: true
+
   # Cada evento lanza un solo rol: el artefacto `resumen` es del único trabajo de publicación que corrió.
   registrar:
-    needs: [planificar-publicar, crear-tareas, implementar-publicar]
+    needs: [planificar-publicar, crear-tareas, implementar-publicar, revisar-publicar]
     if: >-
       always() &&
       ((needs.planificar-publicar.result != 'skipped' && needs.planificar-publicar.result != 'cancelled') ||
       (needs.crear-tareas.result != 'skipped' && needs.crear-tareas.result != 'cancelled') ||
-      (needs.implementar-publicar.result != 'skipped' && needs.implementar-publicar.result != 'cancelled'))
+      (needs.implementar-publicar.result != 'skipped' && needs.implementar-publicar.result != 'cancelled') ||
+      (needs.revisar-publicar.result != 'skipped' && needs.revisar-publicar.result != 'cancelled'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

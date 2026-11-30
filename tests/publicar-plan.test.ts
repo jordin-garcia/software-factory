@@ -284,6 +284,23 @@ describe('conResumen', () => {
     expect(resumen).toMatchObject({ modelo: null, duracionSeg: 0 });
   });
 
+  test('lleva los datos propios que dé la publicación, junto al cupo', async () => {
+    const { resumen } = await correr(async () => ({ estado: 'factory:plan-propuesto', resultado: 'termino', motivo: 'm', datos: { veredicto: 'aprobado', ronda: 2 } }));
+    expect(resumen.datos).toEqual({ veredicto: 'aprobado', ronda: 2, cupo: null });
+  });
+
+  test('sin datos propios solo lleva el cupo', async () => {
+    const { resumen } = await correr(async () => ({ estado: 'factory:plan-propuesto', resultado: 'termino', motivo: 'm' }));
+    expect(resumen.datos).toEqual({ cupo: null });
+  });
+
+  test('si la publicación falla, lleva los datos de ese caso', async () => {
+    const ruta = join(dir, 'resumen.json');
+    const datos = { veredicto: null };
+    await expect(conResumen({ ruta, base, ejecucion, alFallar: async () => 'factory:bloqueada', datos }, async () => { throw new Error('x'); })).rejects.toThrow('x');
+    expect(JSON.parse(readFileSync(ruta, 'utf8')).datos).toEqual({ veredicto: null, cupo: null });
+  });
+
   test('si la publicación falla, escribe el estado en el que queda y relanza', async () => {
     const { resumen, fallo } = await correr(async () => { throw new Error('publicar'); });
     expect(resumen).toMatchObject({ resultado: 'fallo', estadoResultante: 'factory:bloqueada' });

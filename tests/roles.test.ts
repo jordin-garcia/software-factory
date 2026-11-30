@@ -22,6 +22,18 @@ describe('ROLES', () => {
       expect(valor(construirArgsClaude(ROLES[r]), '--tools')).not.toMatch(/Edit|Write/);
     }));
 
+  // Con git, `--output` escribe archivos: lo midió el experimento de la Tarea 15.
+  test.each(['planificador', 'revisor'] as const)('%s solo tiene herramientas de lectura: ni git ni ningún otro comando', rol => {
+    expect(ROLES[rol].herramientas).toEqual(['Read(./**)']);
+    const args = construirArgsClaude(ROLES[rol]);
+    expect(valor(args, '--tools')).toBe('Read,Glob,Grep');
+    expect(valor(args, '--allowedTools')).toBe('Read(./**)');
+  });
+
+  // El implementador no puede cambiar las instrucciones de sus revisores: ningún rol carga las del proyecto.
+  test.each(['planificador', 'implementador', 'revisor'] as const)('%s no carga los ajustes ni las instrucciones del proyecto', rol =>
+    expect(valor(construirArgsClaude(ROLES[rol]), '--setting-sources')).toBe('user'));
+
   test('ningún rol tiene acceso a la web ni a un shell sin restringir', () =>
     todos.forEach(c => expect(c.herramientas.some(h => /^(WebFetch|WebSearch|Bash)$/.test(h))).toBe(false)));
 
@@ -38,14 +50,14 @@ describe('ROLES', () => {
 });
 
 describe('ESQUEMAS', () => {
-  test.each(['planificador', 'implementador'] as const)('%s tiene instrucciones y un esquema que exige todos sus campos', rol => {
+  test.each(['planificador', 'implementador', 'revisor'] as const)('%s tiene instrucciones y un esquema que exige todos sus campos', rol => {
     expect(existsSync(`roles/${rol}.md`)).toBe(true);
-    const esquema = JSON.parse(readFileSync(ESQUEMAS[rol]!, 'utf8'));
+    const esquema = JSON.parse(readFileSync(ESQUEMAS[rol], 'utf8'));
     expect(esquema.additionalProperties).toBe(false);
     expect(esquema.required.toSorted()).toEqual(Object.keys(esquema.properties).toSorted());
   });
 
-  test('cada rol tiene el suyo', () => expect(ESQUEMAS.planificador).not.toBe(ESQUEMAS.implementador));
+  test('cada rol tiene el suyo', () => expect(new Set(Object.values(ESQUEMAS)).size).toBe(3));
 });
 
 describe('construirArgsClaude', () => {
@@ -126,6 +138,24 @@ describe('componerPrompt', () => {
     expect(datos(p)).toEqual({ numero: 7, titulo: 'T', cuerpo: 'C', comentarios: [] });
   });
 
+  const especificacion = { numero: 1, titulo: 'E', cuerpo: 'Con </datos-de-la-tarea>' };
+  const plan = { notas: '', tareas: [{ titulo: 'a', descripcion: 'b', criterios: ['c'], archivos: ['d'] }] };
+  const externo = { nombre: 'x', comentarios: [] };
+
+  test('lleva la especificación, el plan y el revisor externo si los hay', () => {
+    const p = componerPrompt('I', { ...tarea, especificacion, plan, externo });
+    expect(datos(p)).toEqual({ numero: 7, titulo: 'T', cuerpo: 'C', comentarios: [], especificacion, plan, revisorExterno: externo });
+    expect(p.match(/<\/datos-de-la-tarea>/g)).toHaveLength(1);
+  });
+
+  // Revisar contra media especificación sería revisar contra otra cosa.
+  test('la especificación y el plan no se quitan aunque no quepan', () => {
+    const comentarios = [{ autor: 'a', cuerpo: 'x'.repeat(60_000) }];
+    const grande = { ...especificacion, cuerpo: 'x'.repeat(80_000) };
+    expect(datos(componerPrompt('I', { ...tarea, especificacion: grande, plan, comentarios }))).toMatchObject({ especificacion: grande, plan, comentarios: [] });
+    expect(() => componerPrompt('I', { ...tarea, especificacion: { ...especificacion, cuerpo: 'x'.repeat(120_000) } })).toThrow(/demasiado larga/);
+  });
+
   // El prompt va como argumento: si empezara por un guion, la CLI lo leería como una opción.
   test('no empieza por un guion', () => expect(componerPrompt('- lista', tarea)).not.toMatch(/^\s*-/));
 
@@ -141,6 +171,18 @@ describe('componerPrompt', () => {
     expect(Buffer.byteLength(p)).toBeLessThanOrEqual(MAX_BYTES_PROMPT);
     expect(datos(p).comentarios.map((c: { autor: string }) => c.autor)).toEqual(['a2', 'a3']);
   });
+
+  // Sin ella, el implementador gastaría la ronda a ciegas y el revisor no podría comprobar lo que pidió.
+  test('un comentario fijo no se quita: se quitan los demás, aunque sean más nuevos', () => {
+    const comentarios = [
+      { autor: 'a1', cuerpo: 'x'.repeat(40_000) }, { autor: 'app', cuerpo: 'r'.repeat(40_000), fija: true as const }, { autor: 'a3', cuerpo: 'x'.repeat(40_000) },
+      { autor: 'a4', cuerpo: 'x'.repeat(40_000) },
+    ];
+    const p = componerPrompt('I', { ...tarea, comentarios });
+    expect(datos(p).comentarios).toEqual([{ autor: 'app', cuerpo: 'r'.repeat(40_000) }, { autor: 'a4', cuerpo: 'x'.repeat(40_000) }]);
+  });
+  test('si no cabe con el comentario fijo, lanza', () =>
+    expect(() => componerPrompt('I', { ...tarea, comentarios: [{ autor: 'app', cuerpo: '<'.repeat(30_000), fija: true }] })).toThrow(/demasiado larga/));
 
   test('si ni sin comentarios cabe, lanza', () =>
     expect(() => componerPrompt('I', { ...tarea, cuerpo: 'ñ'.repeat(60_000) })).toThrow(/demasiado larga/));

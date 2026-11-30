@@ -85,14 +85,14 @@ export function comentarioTransicion(p: { de: string; a: string; origen: Origen;
   return lineas.join('\n');
 }
 
-function leerMarcador(cuerpo: string): { de: string; a: string; origen: Origen } | null {
-  const coincidencias = [...cuerpo.matchAll(MARCADOR)];
-  const ultima = coincidencias.at(-1);
-  if (!ultima) return null;
-  const [, de, a, origen] = ultima;
-  if (!NOMBRES.has(de) || !NOMBRES.has(a) || !ORIGENES.includes(origen as Origen)) return null;
-  return { de, a, origen: origen as Origen };
+/** Los marcadores de transición de un texto, en su orden; null, los que no se entienden. No dice quién lo escribió. */
+export function marcadoresTransicion(cuerpo: string): ({ de: string; a: string; origen: Origen } | null)[] {
+  return [...cuerpo.matchAll(MARCADOR)].map(([, de, a, origen]) => (
+    NOMBRES.has(de) && NOMBRES.has(a) && ORIGENES.includes(origen as Origen) ? { de, a, origen: origen as Origen } : null
+  ));
 }
+
+const leerMarcador = (cuerpo: string) => marcadoresTransicion(cuerpo).at(-1) ?? null;
 
 /** Solo cuenta los marcadores escritos por la aplicación de la factory. */
 export function leerUltimaTransicion(comentarios: Comentario[], appLogin: string):

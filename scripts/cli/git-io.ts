@@ -33,12 +33,15 @@ export function GIT_SIN_CREDENCIALES(): NodeJS.ProcessEnv {
 
 const MAX_MS = 5 * 60 * 1000;
 
-/** `reservado`: el error no incluye lo que dice git, que puede citar nombres de archivo escritos por un agente. */
-export function git(args: string[], cwd: string, env: NodeJS.ProcessEnv, o: { entrada?: string; reservado?: boolean } = {}): string {
+/**
+ * `reservado`: el error no incluye lo que dice git, que puede citar nombres de archivo escritos por un agente.
+ * `crudo`: no se recortan los espacios de los extremos, que en una lista de archivos pueden ser de un nombre.
+ */
+export function git(args: string[], cwd: string, env: NodeJS.ProcessEnv, o: { entrada?: string; reservado?: boolean; crudo?: boolean } = {}): string {
   const r = spawnSync('git', args, { cwd, env, input: o.entrada, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: MAX_MS });
   if (r.status !== 0) {
     const orden = args.find(a => /^[a-z][a-z-]*$/.test(a)) ?? '';
     throw new Error(`git ${orden} falló (código ${r.status})${o.reservado ? '' : `: ${(r.stderr ?? '').trim()}`}`);
   }
-  return r.stdout.trim();
+  return o.crudo ? r.stdout : r.stdout.trim();
 }

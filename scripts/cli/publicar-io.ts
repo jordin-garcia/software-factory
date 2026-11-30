@@ -1,7 +1,7 @@
 // Publica el trabajo del implementador, y tiene lo que comparten los demás roles.
 // Recibe el cliente y el repositorio, para poder probarlo con unos falsos.
 import type { ConfigClasificador } from '../lib/clasificador.js';
-import { comentarioTransicion, leerEstado } from '../lib/estados.js';
+import { type Origen, comentarioTransicion, leerEstado } from '../lib/estados.js';
 import type { ClienteGitHub } from '../lib/github.js';
 import {
   type Ejecucion, cuerpoPr, decidirPublicacion, desenlace, motivoBloqueo, ramaDeTarea, recortar,
@@ -11,13 +11,13 @@ import type { RepoTarea } from './parche-io.js';
 
 /**
  * Pasa un issue de un estado a otro y deja el comentario con su marcador. Si entre tanto alguien lo cambió o lo cerró, no toca nada:
- * su decisión manda. Devuelve el estado en el que queda.
+ * su decisión manda. Devuelve el estado en el que queda. El origen es 'sistema', salvo que se diga otro.
  */
-export async function pasarA(gh: ClienteGitHub, issue: number, p: { de: string; a: string; motivo: string }): Promise<string> {
+export async function pasarA(gh: ClienteGitHub, issue: number, p: { de: string; a: string; motivo: string; origen?: Origen }): Promise<string> {
   const { estado, sigue } = await leerSiSigue(gh, issue, p.de);
   if (!sigue) return estado ?? 'sin estado';
   await gh.cambiarEtiquetas(issue, { quitar: [p.de], poner: [p.a] });
-  await gh.comentar(issue, comentarioTransicion({ de: p.de, a: p.a, origen: 'sistema', motivo: p.motivo }));
+  await gh.comentar(issue, comentarioTransicion({ de: p.de, a: p.a, origen: p.origen ?? 'sistema', motivo: p.motivo }));
   return p.a;
 }
 

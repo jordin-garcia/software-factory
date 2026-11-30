@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { aArchivoCambiado, aComentario, aComentarioEnCodigo, aIssue, aPermiso, etiquetasTras } from '../scripts/lib/github.js';
+import { aArchivoCambiado, aComentario, aComentarioEnCodigo, aIssue, aPermiso, etiquetasTras, vecesPuesta } from '../scripts/lib/github.js';
 
 describe('aPermiso', () => {
   test.each([
@@ -58,4 +58,17 @@ describe('aIssue', () => {
 
   test('reconoce un PR', () =>
     expect(aIssue({ ...base, state: 'open', pull_request: {} })).toMatchObject({ abierto: true, esPr: true }));
+});
+
+describe('vecesPuesta', () => {
+  const e = (event: string, name: string, created_at: string, login = 'ana') => ({ event, created_at, label: { name }, actor: { login } });
+  const eventos = [
+    e('labeled', 'a', '2026-01-02T00:00:00Z'), e('labeled', 'a', '2026-01-01T00:00:00Z', 'app[bot]'), e('unlabeled', 'a', '2026-01-03T00:00:00Z'),
+    e('labeled', 'b', '2026-01-04T00:00:00Z'), { event: 'closed', created_at: '2026-01-05T00:00:00Z' },
+    { event: 'labeled', created_at: '2026-01-06T00:00:00Z', label: { name: 'a' }, actor: null },
+  ];
+  test('son las de esa etiqueta, con quién la puso', () => expect(vecesPuesta(eventos, 'a')).toEqual([
+    { fecha: '2026-01-02T00:00:00Z', actor: 'ana' }, { fecha: '2026-01-01T00:00:00Z', actor: 'app[bot]' }, { fecha: '2026-01-06T00:00:00Z', actor: '' },
+  ]));
+  test('si no se puso nunca, ninguna', () => expect(vecesPuesta(eventos, 'c')).toEqual([]));
 });

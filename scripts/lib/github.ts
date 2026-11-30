@@ -17,6 +17,9 @@ export interface ClienteGitHub {
   leerArchivo(ruta: string, ref: string): Promise<string | null>;
   /** Número del PR abierto de una rama de este repositorio, o null. */
   buscarPr(rama: string): Promise<number | null>;
+  leerPr(numero: number): Promise<{ abierto: boolean; sha: string; base: string }>;
+  /** Cuándo se puso una etiqueta en un issue, y quién, cada vez que se puso. */
+  vecesPuesta(numero: number, etiqueta: string): Promise<{ fecha: string; actor: string }[]>;
   /** Todo lo que se ha escrito en un PR: conversación, revisiones y comentarios en el código. */
   leerTextosPr(numero: number): Promise<Comentario[]>;
   /** Abre un PR hacia main y devuelve su número. */
@@ -63,6 +66,13 @@ export function aComentarioEnCodigo(c: {
 }): Comentario {
   const lugar = c.line ? `${c.path}:${c.line}` : c.path;
   return { ...aComentario(c), cuerpo: c.body ? `${lugar}\n${c.body}` : '' };
+}
+
+/** Las veces que se puso una etiqueta, según los eventos de un issue. */
+export function vecesPuesta(
+  eventos: { event: string; created_at: string; label?: { name?: string | null }; actor?: { login: string } | null }[], etiqueta: string,
+): { fecha: string; actor: string }[] {
+  return eventos.filter(e => e.event === 'labeled' && e.label?.name === etiqueta).map(e => ({ fecha: e.created_at, actor: e.actor?.login ?? '' }));
 }
 
 /** Las etiquetas de un issue después de un cambio. */
@@ -133,6 +143,14 @@ export function crearCliente(token: string, repositorio: string): ClienteGitHub 
     async buscarPr(rama) {
       const { data } = await gh.rest.pulls.list({ ...base, head: `${owner}:${rama}`, state: 'open' });
       return data[0]?.number ?? null;
+    },
+    async leerPr(numero) {
+      const { data } = await gh.rest.pulls.get({ ...base, pull_number: numero });
+      return { abierto: data.state === 'open', sha: data.head.sha, base: data.base.ref };
+    },
+    async vecesPuesta(numero, etiqueta) {
+      const eventos = await gh.paginate(gh.rest.issues.listEvents, { ...base, issue_number: numero, per_page: 100 });
+      return vecesPuesta(eventos, etiqueta);
     },
     async leerTextosPr(numero) {
       const conversacion = await gh.paginate(gh.rest.issues.listComments, { ...base, issue_number: numero, per_page: 100 });

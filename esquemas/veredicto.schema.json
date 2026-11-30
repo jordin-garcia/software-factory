@@ -1,0 +1,37 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Salida del revisor",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["veredicto", "resumen", "hallazgos"],
+  "properties": {
+    "veredicto": { "enum": ["aprobado", "cambios"] },
+    "resumen": { "type": "string", "maxLength": 2000, "pattern": "\\S" },
+    "hallazgos": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["archivo", "linea", "severidad", "descripcion"],
+        "properties": {
+          "archivo": { "type": "string", "maxLength": 300, "pattern": "^\\S[^\\r\\n\\u2028\\u2029]*$" },
+          "linea": { "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }] },
+          "severidad": { "enum": ["alta", "media", "baja"] },
+          "descripcion": { "type": "string", "maxLength": 2000, "pattern": "\\S" }
+        }
+      }
+    }
+  },
+  "if": { "type": "object", "properties": { "veredicto": { "const": "cambios" } } },
+  "then": { "type": "object", "properties": { "hallazgos": { "type": "array", "minItems": 1 } } },
+  "else": {
+    "type": "object",
+    "properties": {
+      "hallazgos": {
+        "type": "array",
+        "items": { "type": "object", "properties": { "severidad": { "enum": ["media", "baja"] } } }
+      }
+    }
+  }
+}
