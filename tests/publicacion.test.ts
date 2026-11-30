@@ -63,6 +63,12 @@ describe('desenlace', () => {
     ['bloquear', 'termino', 'factory:bloqueada', 'bloqueada'],
   ] as const)('%s con %s', (accion, resultado, estado, final) =>
     expect(desenlace(accion, resultado)).toEqual({ estado, resultado: final }));
+
+  test('cada rol publica en su estado', () =>
+    expect(desenlace('publicar', 'termino', 'factory:plan-propuesto')).toEqual({ estado: 'factory:plan-propuesto', resultado: 'termino' }));
+
+  test.each([['bloquear', 'factory:bloqueada'], ['pausar', 'factory:en-pausa']] as const)('%s no depende del rol', (accion, estado) =>
+    expect(desenlace(accion, 'termino', 'factory:plan-propuesto').estado).toBe(estado));
 });
 
 describe('leerNumstat', () => {
@@ -210,6 +216,15 @@ describe('leerEjecucion', () => {
 
   test('una salida estructurada mal formada se descarta', () =>
     expect(leerEjecucion(JSON.stringify({ ...buena, salida: { resumen: 7 } }))!.salida).toBeNull());
+
+  // Cada rol deja una salida distinta: la valida su publicación.
+  test('la salida de otro rol se lee con su lector', () => {
+    const plan = { tareas: [{ titulo: 'x' }], notas: '' };
+    const contenido = JSON.stringify({ ...buena, salida: plan });
+    expect(leerEjecucion(contenido, v => v)!.salida).toEqual(plan);
+    expect(leerEjecucion(contenido)!.salida).toBeNull();
+    expect(leerEjecucion(JSON.stringify({ ...buena, salida: undefined }), v => v)!.salida).toBeNull();
+  });
 
   test.each([
     ['no hay archivo', null],

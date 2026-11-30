@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { contieneSecreto, reducirEventos, type Ejecucion } from '../lib/publicacion.js';
 import { clasificarSalida, extraerCupo, extraerResultado, leerStream, necesitaOperadora } from '../lib/resumen.js';
-import { ROLES, type Tarea, componerPrompt, construirArgsClaude, elegirModelo } from '../lib/roles.js';
+import { ESQUEMAS, ROLES, type Tarea, componerPrompt, construirArgsClaude, elegirModelo } from '../lib/roles.js';
 import type { RolAgente } from '../lib/tipos.js';
 import { ejecutar, requerida } from './entorno-io.js';
 import { GIT_SIN_CREDENCIALES, git } from './git-io.js';
@@ -19,7 +19,6 @@ import { buscarSecreto, copiarGitDir, generarParche } from './parche-io.js';
 const MAX_MS = 90 * 60 * 1000;
 
 const RAIZ = new URL('../../', import.meta.url);
-const ESQUEMAS: Partial<Record<RolAgente, string>> = { implementador: 'esquemas/implementacion.schema.json' };
 
 const deLaFactory = (ruta: string) => readFileSync(new URL(ruta, RAIZ), 'utf8');
 
@@ -96,10 +95,10 @@ ejecutar(async () => {
 
     const eventos = leerStream(r.stdout.split('\n'));
     const resultadoAgente = extraerResultado(eventos);
-    const ejecucion: Ejecucion = {
+    const ejecucion: Ejecucion<unknown> = {
       resultado: clasificarSalida({ codigoSalida: r.codigo, resultado: resultadoAgente, stderr: r.stderr, cupo: extraerCupo(eventos) }),
       modelo: config.modelo, inicio, fin, eventos: reducirEventos(eventos),
-      salida: (resultadoAgente?.salidaEstructurada ?? null) as Ejecucion['salida'],
+      salida: resultadoAgente?.salidaEstructurada ?? null,
       aviso: necesitaOperadora(resultadoAgente),
     };
 

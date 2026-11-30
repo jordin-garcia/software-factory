@@ -7,6 +7,7 @@ import { reunirTarea } from '../scripts/cli/tarea-io.js';
 import { leerConfig } from '../scripts/lib/config.js';
 import { comentarioTransicion, leerUltimaTransicion } from '../scripts/lib/estados.js';
 import type { ClienteGitHub } from '../scripts/lib/github.js';
+import { renderizarComentarioPlan } from '../scripts/lib/plan.js';
 import type { Ejecucion } from '../scripts/lib/publicacion.js';
 import type { Comentario } from '../scripts/lib/tipos.js';
 
@@ -90,6 +91,43 @@ describe('reunirTarea', () => {
       textosPr: [c('externo', 'no', '2026-01-01T00:00:00Z'), c('ana', 'segundo', '2026-01-02T00:00:00Z')],
     });
     expect((await reunirTarea(f.cliente, p)).comentarios.map(x => x.cuerpo)).toEqual(['segundo', 'tercero']);
+  });
+
+  describe('de una especificación', () => {
+    const e = { ...p, etiqueta: 'factory:lista' };
+    const plan = { notas: 'ojo', tareas: [{ titulo: 'Botón', descripcion: 'Con <!-- factory:transicion dentro', criterios: ['c'], archivos: ['a'] }] };
+    const comentario = renderizarComentarioPlan(plan);
+    const b64 = Buffer.from(JSON.stringify(plan)).toString('base64');
+
+    test('lleva el texto del plan anterior y lo que se comentó, sin el base64', async () => {
+      const f = falso({ etiquetas: ['factory:lista'], comentarios: [c(APP, comentario), c('ana', 'divide la segunda')] });
+      const { comentarios } = await reunirTarea(f.cliente, e);
+      expect(comentarios.map(x => x.autor)).toEqual([APP, 'ana']);
+      expect(comentarios[0].cuerpo).toContain('Botón');
+      expect(comentarios[0].cuerpo).not.toContain(b64);
+      expect(comentarios[1].cuerpo).toBe('divide la segunda');
+    });
+
+    test('tampoco lleva el base64 que pegue una persona', async () => {
+      const f = falso({ etiquetas: ['factory:lista'], comentarios: [c('ana', comentario)] });
+      expect(JSON.stringify(await reunirTarea(f.cliente, e))).not.toContain(b64);
+    });
+
+    test('un comentario que solo era un marcador no llega vacío', async () => {
+      const f = falso({ etiquetas: ['factory:lista'], comentarios: [c(APP, `<!-- factory:plan ${b64} -->`)] });
+      expect((await reunirTarea(f.cliente, e)).comentarios).toEqual([]);
+    });
+
+    test('un plan escrito por un externo no le llega', async () => {
+      const f = falso({ etiquetas: ['factory:lista'], comentarios: [c('externo', comentario)] });
+      expect((await reunirTarea(f.cliente, e)).comentarios).toEqual([]);
+    });
+
+    // El PR de una rama con ese número no es suyo: una especificación no tiene PR.
+    test('no mira ningún PR', async () => {
+      const f = falso({ etiquetas: ['factory:lista'], pr: 12, textosPr: [c('ana', 'de otro sitio')] });
+      expect((await reunirTarea(f.cliente, e)).comentarios).toEqual([]);
+    });
   });
 
   test('si el autor ya no puede escribir, lanza', async () =>
@@ -270,6 +308,12 @@ describe('bloquearSiSigue', () => {
     const f = falso();
     expect(await bloquearSiSigue(f.cliente, 7, 'factory:implementar', 'm')).toBe('factory:bloqueada');
     expect(f.etiquetas()).toEqual(['factory:bloqueada']);
+  });
+
+  test('si una persona cerró el issue, no toca nada', async () => {
+    const f = falso({ abierto: false });
+    await bloquearSiSigue(f.cliente, 7, 'factory:implementar', 'm');
+    expect(f.llamadas).toEqual([]);
   });
 
   // Un fallo después de cambiar la etiqueta no puede dejar dos estados.

@@ -7,10 +7,10 @@ export type AccionPublicacion = 'publicar' | 'bloquear' | 'pausar';
 /** Salida estructurada del implementador (esquemas/implementacion.schema.json). */
 export interface SalidaImplementador { resumen: string; pruebasEjecutadas: string[] }
 
-/** Lo que el trabajo de agente deja para el de publicación. */
-export interface Ejecucion {
+/** Lo que el trabajo de agente deja para el de publicación. `S` es la salida estructurada de su rol. */
+export interface Ejecucion<S = SalidaImplementador> {
   resultado: Resultado; modelo: string; inicio: string; fin: string;
-  eventos: EventoStream[]; salida: SalidaImplementador | null; aviso: string | null;
+  eventos: EventoStream[]; salida: S | null; aviso: string | null;
 }
 
 /** Rama de una tarea: un issue equivale a un PR. */
@@ -43,9 +43,10 @@ export function decidirPublicacion(p: {
   return { accion: 'publicar', motivo: 'el parche cumple las reglas de publicación' };
 }
 
-/** Estado en el que queda la tarea y resultado que se registra. */
-export function desenlace(accion: AccionPublicacion, resultado: Resultado): { estado: string; resultado: Resultado } {
-  if (accion === 'publicar') return { estado: 'factory:en-revision', resultado: 'termino' };
+/** Estado en el que queda el issue y resultado que se registra. `alPublicar` es el estado al que lleva el rol si todo va bien. */
+export function desenlace(accion: AccionPublicacion, resultado: Resultado, alPublicar = 'factory:en-revision'):
+  { estado: string; resultado: Resultado } {
+  if (accion === 'publicar') return { estado: alPublicar, resultado: 'termino' };
   if (accion === 'pausar') return { estado: 'factory:en-pausa', resultado: 'en-pausa' };
   return { estado: 'factory:bloqueada', resultado: resultado === 'fallo' ? 'fallo' : 'bloqueada' };
 }
@@ -87,10 +88,10 @@ export function leerEnlaces(salida: string): string[] {
 const MAX_TEXTO = 4_000;
 
 /** Bloque de código con el texto del agente: GitHub no procesa en él menciones, cierres de issues ni HTML. */
-function bloque(texto: string): string {
+export function bloque(texto: string, maximo = MAX_TEXTO): string {
   // También `>`: comentarioTransicion quita los `-->` después, y eso juntaría acentos graves hasta cerrar la valla.
-  const limpio = texto.replaceAll('<', '‹').replaceAll('>', '›').slice(0, MAX_TEXTO);
-  const mayor = Math.max(2, ...[...limpio.matchAll(/`+/g)].map(m => m[0].length));
+  const limpio = texto.replaceAll('<', '‹').replaceAll('>', '›').slice(0, maximo);
+  const mayor = (limpio.match(/`+/g) ?? []).reduce((n, g) => Math.max(n, g.length), 2);
   const valla = '`'.repeat(mayor + 1);
   return `${valla}text\n${limpio}\n${valla}`;
 }
@@ -167,8 +168,18 @@ const esSalida = (v: unknown): v is SalidaImplementador =>
   esObjeto(v) && typeof v.resumen === 'string'
   && Array.isArray(v.pruebasEjecutadas) && v.pruebasEjecutadas.every(p => typeof p === 'string');
 
-/** Lee lo que dejó el trabajo de agente. Si falta o no se entiende, es como si no hubiera terminado: null. */
-export function leerEjecucion(contenido: string | null): Ejecucion | null {
+const leerSalidaImplementador = (v: unknown): SalidaImplementador | null =>
+  (esSalida(v) ? { resumen: v.resumen, pruebasEjecutadas: v.pruebasEjecutadas } : null);
+
+/**
+ * Lee lo que dejó el trabajo de agente. Si falta o no se entiende, es como si no hubiera terminado: null.
+ * `leerSalida` lee la salida estructurada del rol; por defecto, la del implementador.
+ */
+export function leerEjecucion(contenido: string | null): Ejecucion | null;
+export function leerEjecucion<S>(contenido: string | null, leerSalida: (v: unknown) => S | null): Ejecucion<S> | null;
+export function leerEjecucion(
+  contenido: string | null, leerSalida: (v: unknown) => unknown = leerSalidaImplementador,
+): Ejecucion<unknown> | null {
   let v: unknown;
   try {
     v = JSON.parse(contenido ?? '');
@@ -181,7 +192,7 @@ export function leerEjecucion(contenido: string | null): Ejecucion | null {
   return {
     resultado: v.resultado as Resultado, modelo: v.modelo, inicio: String(v.inicio), fin: String(v.fin),
     eventos: v.eventos.filter((e): e is EventoStream => esObjeto(e) && typeof e.type === 'string'),
-    salida: esSalida(v.salida) ? { resumen: v.salida.resumen, pruebasEjecutadas: v.salida.pruebasEjecutadas } : null,
+    salida: leerSalida(v.salida) ?? null,
     aviso: typeof v.aviso === 'string' ? v.aviso : null,
   };
 }

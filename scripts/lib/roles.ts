@@ -11,7 +11,12 @@ export interface ConfigRol { modelo: string; maxTurnos: number; herramientas: st
 const LEER = 'Read(./**)';
 const EDITAR = 'Edit(./**)';
 
-// El esquema de cada rol está en esquemas/ y lo carga ejecutar-rol.ts. Los del planificador y el revisor llegan con sus tareas.
+/** Esquema de la salida estructurada de cada rol. Lo carga ejecutar-rol.ts. El del revisor llega con su tarea. */
+export const ESQUEMAS: Partial<Record<RolAgente, string>> = {
+  planificador: 'esquemas/plan.schema.json',
+  implementador: 'esquemas/implementacion.schema.json',
+};
+
 export const ROLES: Record<RolAgente, ConfigRol> = {
   planificador: { modelo: 'opus', maxTurnos: 30, herramientas: [LEER], esquema: null },
   implementador: {

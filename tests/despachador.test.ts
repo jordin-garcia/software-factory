@@ -1,11 +1,16 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { parse } from 'yaml';
+import { ETIQUETAS } from '../scripts/lib/estados.js';
 
-interface Paso { uses?: string; run?: string; with?: Record<string, unknown>; env?: Record<string, string>; 'working-directory'?: string }
+interface Paso {
+  id?: string; if?: string; uses?: string; run?: string; with?: Record<string, unknown>; env?: Record<string, string>; 'working-directory'?: string;
+  'continue-on-error'?: boolean;
+}
 interface Trabajo {
-  if?: string; permissions?: Record<string, string>; steps: Paso[]; env?: Record<string, string>; 'timeout-minutes'?: number;
-  concurrency?: { group: string; 'cancel-in-progress': boolean };
+  if?: string; needs?: string | string[]; permissions?: Record<string, string>; steps: Paso[]; env?: Record<string, string>;
+  outputs?: Record<string, string>; 'timeout-minutes'?: number; concurrency?: { group: string; 'cancel-in-progress': boolean };
+  'continue-on-error'?: boolean;
 }
 interface Flujo { permissions: Record<string, string>; jobs: Record<string, Trabajo> }
 
@@ -17,6 +22,35 @@ const texto = (t: Trabajo) => JSON.stringify(t);
 const trabajos = Object.entries(despachador.jobs);
 const deAgente = trabajos.filter(([, t]) => texto(t).includes('CLAUDE_CODE_OAUTH_TOKEN'));
 
+/** Cada rol es un par de trabajos: el de agente y el de publicación. */
+const PARES = [
+  { rol: 'planificador', agente: 'planificar-agente', publicar: 'planificar-publicar', artefacto: 'plan', etiquetas: ['factory:lista'] },
+  {
+    rol: 'implementador', agente: 'implementar-agente', publicar: 'implementar-publicar', artefacto: 'implementacion',
+    etiquetas: ['factory:implementar', 'factory:cambios-pedidos'],
+  },
+];
+const ESTADOS = [...ETIQUETAS.map(e => e.nombre), 'bug'];
+
+type Resultado = 'success' | 'failure' | 'cancelled' | 'skipped';
+interface Contexto {
+  evento?: string; etiqueta?: string; accion?: string; needs?: Record<string, Resultado>; pasos?: Record<string, Record<string, string>>;
+}
+
+/** Evalúa un `if` de los flujos. Sin función de estado, GitHub añade success(): que no falle ni se salte nada de lo que necesita. */
+function corre(condicion: string | undefined, c: Contexto): boolean {
+  const needs = Object.fromEntries(Object.entries(c.needs ?? {}).map(([n, result]) => [n, { result, outputs: { accion: c.accion ?? '' } }]));
+  const steps = Object.fromEntries(Object.entries(c.pasos ?? {}).map(([n, outputs]) => [n, { outputs }]));
+  const github = { event_name: c.evento ?? 'issues', event: { label: { name: c.etiqueta ?? '' } } };
+  const js = (condicion ?? 'success()').replace(/\b(needs|steps)\.([\w-]+)/g, '$1["$2"]');
+  const exito = Object.values(c.needs ?? {}).every(r => r === 'success');
+  const valor = new Function('needs', 'steps', 'github', 'always', 'success', `return Boolean(${js})`)(
+    needs, steps, github, () => true, () => exito) as boolean;
+  return /\b(always|success|failure|cancelled)\(\)/.test(condicion ?? '') ? valor : exito && valor;
+}
+
+const necesita = (t: Trabajo) => [t.needs ?? []].flat();
+
 describe('trabajos del despachador', () => {
   test('el flujo solo lee y ningún trabajo lo amplía', () => {
     expect(despachador.permissions).toEqual({ contents: 'read' });
@@ -24,15 +58,24 @@ describe('trabajos del despachador', () => {
   });
 
   test('están los trabajos del plan', () =>
-    expect(Object.keys(despachador.jobs)).toEqual(
-      expect.arrayContaining(['guardia', 'implementar-agente', 'implementar-publicar', 'registrar'])));
+    expect(Object.keys(despachador.jobs).toSorted()).toEqual(
+      ['guardia', 'implementar-agente', 'implementar-publicar', 'planificar-agente', 'planificar-publicar', 'registrar']));
 
   // Los PR no llegan a estos trabajos: ni de un fork ni del propio repositorio.
   test('la guardia solo corre con eventos de issues y los demás dependen de ella', () => {
     expect(despachador.jobs.guardia.if).toBe("github.event_name == 'issues'");
-    expect(despachador.jobs['implementar-agente'].if).toContain("needs.guardia.outputs.accion == 'ejecutar'");
-    expect(despachador.jobs['implementar-publicar'].if).toContain("needs.guardia.outputs.accion == 'ejecutar'");
+    for (const { agente, publicar } of PARES) {
+      for (const n of [agente, publicar]) {
+        expect(necesita(despachador.jobs[n])).toContain('guardia');
+        expect(despachador.jobs[n].if).toContain("needs.guardia.outputs.accion == 'ejecutar'");
+      }
+    }
   });
+
+  test('la guardia pasa su decisión a los demás', () =>
+    expect(despachador.jobs.guardia.outputs).toMatchObject({
+      accion: '${{ steps.guardia.outputs.accion }}', issue: '${{ steps.guardia.outputs.issue }}',
+    }));
 
   test('ningún texto del evento se interpola en un comando', () => {
     for (const [, t] of trabajos) for (const s of t.steps) expect(s.run ?? '').not.toContain('${{');
@@ -64,8 +107,36 @@ describe('trabajos del despachador', () => {
   });
 });
 
+describe('qué dispara cada etiqueta', () => {
+  test.each(PARES)('$agente solo corre con las suyas y si la guardia deja', ({ agente, etiquetas }) => {
+    const t = despachador.jobs[agente];
+    for (const etiqueta of ESTADOS) {
+      expect(corre(t.if, { etiqueta, accion: 'ejecutar', needs: { guardia: 'success' } })).toBe(etiquetas.includes(etiqueta));
+      for (const accion of ['ignorar', 'bloquear', 'esperar', '']) {
+        expect(corre(t.if, { etiqueta, accion, needs: { guardia: 'success' } })).toBe(false);
+      }
+    }
+    // Si la guardia falla después de decidir, no se gasta cupo.
+    expect(corre(t.if, { etiqueta: etiquetas[0], accion: 'ejecutar', needs: { guardia: 'failure' } })).toBe(false);
+  });
+
+  // La guardia reúne el texto: sin él, el trabajo de agente no tiene nada que leer.
+  test('la guardia reúne y sube el texto para todos los agentes, y solo para ellos', () => {
+    const pasos = despachador.jobs.guardia.steps.filter(s => /preparar-tarea|upload-artifact/.test(`${s.run} ${s.uses}`));
+    expect(pasos).toHaveLength(2);
+    const conAgente = PARES.flatMap(p => p.etiquetas);
+    for (const { if: condicion } of pasos) {
+      for (const etiqueta of ESTADOS) {
+        expect(corre(condicion, { etiqueta, pasos: { guardia: { accion: 'ejecutar' } } })).toBe(conAgente.includes(etiqueta));
+        expect(corre(condicion, { etiqueta, pasos: { guardia: { accion: 'bloquear' } } })).toBe(false);
+      }
+    }
+  });
+});
+
 describe('trabajos de agente', () => {
-  test('hay alguno', () => expect(deAgente.map(([n]) => n)).toEqual(['implementar-agente']));
+  test('son los de los roles, y ningún otro trabajo recibe el token de Claude', () =>
+    expect(deAgente.map(([n]) => n).toSorted()).toEqual(['implementar-agente', 'planificar-agente']));
 
   test.each(deAgente)('%s no recibe ningún token de GitHub ni la clave de la aplicación', (_, t) =>
     expect(texto(t)).not.toMatch(/FACTORY_APP_PRIVATE_KEY|create-github-app-token|GITHUB_TOKEN|GH_TOKEN|github\.token|app_client_id/));
@@ -75,7 +146,12 @@ describe('trabajos de agente', () => {
     const con = t.steps.filter(s => JSON.stringify(s).includes('CLAUDE_CODE_OAUTH_TOKEN'));
     expect(con).toHaveLength(1);
     expect(con[0].run).toContain('ejecutar-rol.ts');
+    expect(con[0].env).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: '${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}' });
+    expect(t.steps.slice(t.steps.indexOf(con[0]) + 1).map(s => s.uses?.split('@')[0])).toEqual(['actions/upload-artifact']);
   });
+
+  test.each(PARES)('$agente ejecuta el rol $rol', ({ agente, rol }) =>
+    expect(texto(despachador.jobs[agente])).toContain(`ejecutar-rol.ts ${rol} `));
 
   test.each(deAgente)('%s declara sus permisos', (_, t) => expect(t.permissions).toEqual({ contents: 'read' }));
 
@@ -83,9 +159,54 @@ describe('trabajos de agente', () => {
     expect(t.concurrency).toEqual({ group: 'factory-agente-${{ github.repository }}', 'cancel-in-progress': false }));
 
   // Lo que se ejecuta fuera del sandbox sale de main: la rama de la tarea la escribió un agente.
-  test.each(deAgente)('%s instala las dependencias de main y sin scripts de instalación', (_, t) => {
-    expect(t.steps.some(s => s.with?.path === '.deps' && s.with?.ref === 'main')).toBe(true);
+  test.each(deAgente)('%s no ejecuta fuera del sandbox nada que no sea de main', (_, t) => {
     expect(t.steps.filter(s => s.run && s['working-directory'] === 'producto')).toEqual([]);
+    for (const s of t.steps.filter(x => x.run && /\b(npm|npx|node|tsx)\b/.test(x.run))) {
+      expect(['.factory-src', '.deps']).toContain(s['working-directory']);
+      if (s['working-directory'] === '.deps') expect(s.run).toMatch(/^npm ci --ignore-scripts\b/);
+    }
+    for (const s of t.steps.filter(x => x.with?.path === '.deps')) expect(s.with?.ref).toBe('main');
+  });
+
+  // Ni con un cd, ni por ruta, ni con una acción local.
+  test.each(deAgente)('%s no nombra el producto fuera de los pasos que lo preparan', (_, t) => {
+    const permitidos = ['rm -rf producto/node_modules && mv .deps/node_modules producto/node_modules'];
+    for (const { run } of t.steps) {
+      if (!run || permitidos.includes(run)) continue;
+      expect(run.replace('--producto "$GITHUB_WORKSPACE/producto"', '')).not.toMatch(/producto|\.deps|\bcd\b|\.\.\//);
+    }
+    for (const { uses } of t.steps) if (uses) expect(uses).not.toMatch(/^\./);
+  });
+
+  test('planificar-agente solo ejecuta los scripts de la factory', () =>
+    expect(despachador.jobs['planificar-agente'].steps.flatMap(s => s.run ?? [])).toEqual([
+      'npm ci',
+      'npx tsx scripts/cli/preparar-agente.ts',
+      'npx tsx scripts/cli/ejecutar-rol.ts planificador --tarea "$RUNNER_TEMP/tarea/tarea.json" --producto "$GITHUB_WORKSPACE/producto" --salida "$RUNNER_TEMP/plan"',
+    ]));
+
+  test.each(deAgente)('%s recibe el texto que reunió la guardia', (_, t) => {
+    const bajada = t.steps.find(s => s.uses?.startsWith('actions/download-artifact@'))!;
+    expect(bajada.with).toEqual({ name: 'tarea', path: '${{ runner.temp }}/tarea' });
+    expect(bajada['continue-on-error']).toBeUndefined();
+    expect(t['continue-on-error']).toBeUndefined();
+  });
+
+  // Los artefactos de un repositorio público los descarga cualquiera.
+  test.each(PARES)('$agente solo sube la carpeta de su salida', ({ agente, artefacto }) => {
+    const { steps } = despachador.jobs[agente];
+    const subidas = steps.filter(s => s.uses?.startsWith('actions/upload-artifact@'));
+    expect(subidas.map(s => s.with?.path)).toEqual([`\${{ runner.temp }}/${artefacto}`]);
+    expect(steps.find(s => s.run?.includes('ejecutar-rol.ts'))!.run).toContain(`--salida "$RUNNER_TEMP/${artefacto}"`);
+  });
+
+  test.each(deAgente)('%s solo clona la factory, el producto y las dependencias', (_, t) =>
+    expect(['.factory-src', '.deps', 'producto']).toEqual(expect.arrayContaining(
+      t.steps.filter(s => s.uses?.startsWith('actions/checkout@')).map(s => s.with?.path))));
+
+  test('implementar-agente instala las dependencias de main y sin scripts de instalación', () => {
+    const t = despachador.jobs['implementar-agente'];
+    expect(t.steps.some(s => s.with?.path === '.deps' && s.with?.ref === 'main')).toBe(true);
     // La rama de la tarea podría traer su propio node_modules.
     expect(t.steps.some(s => s.run === 'rm -rf producto/node_modules && mv .deps/node_modules producto/node_modules')).toBe(true);
     const instalaciones = t.steps.filter(s => /npm ci/.test(s.run ?? '') && s['working-directory'] === '.deps');
@@ -93,27 +214,120 @@ describe('trabajos de agente', () => {
     for (const s of instalaciones) expect(s.run).toContain('--ignore-scripts');
   });
 
+  // Solo lee: no necesita la rama de ninguna tarea ni instalar nada del producto.
+  test('planificar-agente trabaja sobre main y no instala nada del producto', () => {
+    const t = despachador.jobs['planificar-agente'];
+    const productos = t.steps.filter(s => s.uses?.startsWith('actions/checkout@') && s.with?.path !== '.factory-src');
+    expect(productos.map(s => [s.with?.path, s.with?.ref])).toEqual([['producto', 'main']]);
+    expect(t.steps.filter(s => s.run && s['working-directory'] !== '.factory-src')).toEqual([]);
+    expect(texto(t)).not.toContain('base-tarea');
+  });
+
+  test.each(deAgente)('%s prepara el sandbox antes de ejecutar el rol', (_, t) => {
+    const posicion = (s: string) => t.steps.findIndex(x => x.run?.includes(s));
+    expect(posicion('preparar-agente.ts')).toBeGreaterThan(0);
+    expect(posicion('preparar-agente.ts')).toBeLessThan(posicion('ejecutar-rol.ts'));
+  });
+
   test.each(deAgente)('%s no usa el sysctl global', (_, t) => expect(texto(t)).not.toContain('sysctl'));
 });
 
 describe('trabajos de publicación', () => {
-  const publicar = despachador.jobs['implementar-publicar'];
+  describe.each(PARES)('$publicar', ({ agente, publicar, artefacto, etiquetas }) => {
+    const t = despachador.jobs[publicar];
+    const [etiqueta] = etiquetas;
+    const con = (guardia: Resultado, a: Resultado, resto: Contexto = {}) =>
+      corre(t.if, { etiqueta, accion: 'ejecutar', needs: { guardia, [agente]: a }, ...resto });
 
-  // Si la guardia falla después de decidir, o el agente se cancela, la tarea no puede quedarse sin respuesta.
-  test('publicar corre también si falló la guardia o se canceló el agente', () => {
-    expect(publicar.if).toContain("needs.guardia.result == 'failure'");
-    expect(publicar.if).not.toContain("'cancelled'");
-    expect(JSON.stringify(publicar)).toContain('needs.implementar-agente.result');
+    test('espera a la guardia y a su agente', () => expect(necesita(t).toSorted()).toEqual(['guardia', agente].toSorted()));
+
+    // Si la guardia falla después de decidir, o el agente se cancela, la tarea no puede quedarse sin respuesta.
+    test.each([
+      ['el agente terminó', 'success', 'success'], ['el agente falló', 'success', 'failure'],
+      ['el agente se canceló', 'success', 'cancelled'], ['falló la guardia después de decidir', 'failure', 'skipped'],
+    ] as const)('corre si %s', (_, guardia, a) => expect(con(guardia, a)).toBe(true));
+
+    test('no corre si no había nada que ejecutar', () => {
+      expect(con('success', 'skipped', { accion: 'bloquear' })).toBe(false);
+      expect(con('success', 'skipped', { accion: 'ignorar' })).toBe(false);
+      expect(con('failure', 'skipped', { accion: '' })).toBe(false);
+      expect(con('success', 'skipped')).toBe(false);
+    });
+
+    test.each(ESTADOS)('con %s solo corre si es una de las suyas', e =>
+      expect(con('success', 'failure', { etiqueta: e })).toBe(etiquetas.includes(e)));
+
+    test('lo que publica es lo que dejó su agente, en el issue que decidió la guardia', () => {
+      const paso = t.steps.find(s => s.run?.includes('--entrada'))!;
+      expect(paso.env).toMatchObject({ ISSUE: '${{ needs.guardia.outputs.issue }}', ETIQUETA: '${{ github.event.label.name }}' });
+      expect(paso.run).toContain('--issue "$ISSUE" --etiqueta "$ETIQUETA"');
+      expect(paso.run).toContain(`--entrada "$RUNNER_TEMP/${artefacto}" --resumen "$RUNNER_TEMP/resumen.json"`);
+      expect(t.steps.at(-1)!.with?.path).toBe('${{ runner.temp }}/resumen.json');
+    });
+
+    // Un agente que falló o se canceló no deja artefacto: aun así hay que responder.
+    test('sigue si el agente no dejó nada', () => {
+      const bajada = t.steps.find(s => s.uses?.startsWith('actions/download-artifact@'))!;
+      expect(bajada['continue-on-error']).toBe(true);
+      expect(bajada.with?.path).toBe(`\${{ runner.temp }}/${artefacto}`);
+    });
+
+    // En el grupo de los agentes, otro trabajo que llegara a la cola podría cancelarla.
+    test('no espera en la cola de los agentes', () => expect(t.concurrency).toBeUndefined());
+
+    test('avisa de que el agente se canceló', () => {
+      const paso = t.steps.find(s => s.run?.includes('--entrada'))!;
+      expect(paso.env?.CANCELADO).toBe(`\${{ needs.${agente}.result == 'cancelled' && '--cancelado' || '' }}`);
+      expect(paso.run).toContain('${CANCELADO:+"$CANCELADO"}');
+    });
+
+    // Al relanzar un run, el artefacto de un intento anterior no puede pasar por el de este.
+    test('el artefacto del agente lleva el intento que lo creó', () => {
+      expect(despachador.jobs[agente].outputs?.intento).toBe('${{ github.run_attempt }}');
+      expect(texto(despachador.jobs[agente])).toContain(`"name":"${artefacto}-\${{ github.run_attempt }}"`);
+      expect(texto(t)).toContain(`"name":"${artefacto}-\${{ needs.${agente}.outputs.intento }}"`);
+    });
+
+    test('no instala ni ejecuta nada del producto', () => expect(texto(t)).not.toMatch(/"path":"producto"|\.deps/));
+
+    test('sube siempre el resumen, también si publicar falló', () => {
+      const paso = t.steps.at(-1)!;
+      expect(paso.if).toBe('always()');
+      expect(paso.with).toMatchObject({ name: 'resumen', overwrite: true });
+    });
   });
 
-  // Al relanzar un run, el artefacto de un intento anterior no puede pasar por el de este.
-  test('el artefacto del agente lleva el intento que lo creó', () => {
-    expect(texto(despachador.jobs['implementar-agente'])).toContain('implementacion-${{ github.run_attempt }}');
-    expect(texto(publicar)).toContain('implementacion-${{ needs.implementar-agente.outputs.intento }}');
+  test('quien publica un plan solo puede escribir en issues', () => {
+    const token = despachador.jobs['planificar-publicar'].steps.find(s => s.uses?.startsWith('actions/create-github-app-token@'))!;
+    expect(Object.entries(token.with!).filter(([k]) => k.startsWith('permission-'))).toEqual([['permission-issues', 'write']]);
   });
 
-  test('publicar no instala ni ejecuta nada del producto', () =>
-    expect(texto(despachador.jobs['implementar-publicar'])).not.toMatch(/"path":"producto"|\.deps/));
+  test('planificar-publicar publica el plan e implementar-publicar el parche', () => {
+    expect(texto(despachador.jobs['planificar-publicar'])).toContain('publicar-plan.ts');
+    expect(texto(despachador.jobs['implementar-publicar'])).toContain('publicar-pr.ts');
+  });
+});
+
+describe('registrar', () => {
+  const t = despachador.jobs.registrar;
+  const publicaciones = PARES.map(p => p.publicar);
+  const con = (resultados: Record<string, Resultado>) =>
+    corre(t.if, { needs: { ...Object.fromEntries(publicaciones.map(n => [n, 'skipped' as const])), ...resultados } });
+
+  test('espera a todos los trabajos de publicación', () => expect(necesita(t).toSorted()).toEqual(publicaciones.toSorted()));
+
+  test.each(publicaciones)('registra lo que publicó %s, también si falló', n => {
+    expect(con({ [n]: 'success' })).toBe(true);
+    expect(con({ [n]: 'failure' })).toBe(true);
+  });
+
+  test('registra el resumen que subió la publicación', () =>
+    expect(t.steps.find(s => s.uses?.startsWith('actions/download-artifact@'))!.with).toEqual({ name: 'resumen', path: '${{ runner.temp }}/resumen' }));
+
+  test('si no publicó nadie no hay nada que registrar', () => {
+    expect(con({})).toBe(false);
+    for (const n of publicaciones) expect(con({ [n]: 'cancelled' })).toBe(false);
+  });
 });
 
 // Con esa variable, los comandos del agente pueden escribir fuera del proyecto (docs/supuestos.md, Tarea 12).

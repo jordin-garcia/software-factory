@@ -1,4 +1,5 @@
-// Publica el trabajo del implementador. Recibe el cliente y el repositorio, para poder probarlo con unos falsos.
+// Publica el trabajo del implementador, y tiene lo que comparten los demás roles.
+// Recibe el cliente y el repositorio, para poder probarlo con unos falsos.
 import type { ConfigClasificador } from '../lib/clasificador.js';
 import { comentarioTransicion, leerEstado } from '../lib/estados.js';
 import type { ClienteGitHub } from '../lib/github.js';
@@ -9,12 +10,12 @@ import type { Resultado } from '../lib/tipos.js';
 import type { RepoTarea } from './parche-io.js';
 
 /**
- * Pasa un issue de un estado a otro y deja el comentario con su marcador. Si entre tanto alguien lo cambió, no toca nada:
+ * Pasa un issue de un estado a otro y deja el comentario con su marcador. Si entre tanto alguien lo cambió o lo cerró, no toca nada:
  * su decisión manda. Devuelve el estado en el que queda.
  */
 export async function pasarA(gh: ClienteGitHub, issue: number, p: { de: string; a: string; motivo: string }): Promise<string> {
-  const { estado } = leerEstado((await gh.leerIssue(issue)).etiquetas);
-  if (estado !== p.de) return estado ?? 'sin estado';
+  const { estado, sigue } = await leerSiSigue(gh, issue, p.de);
+  if (!sigue) return estado ?? 'sin estado';
   await gh.cambiarEtiquetas(issue, { quitar: [p.de], poner: [p.a] });
   await gh.comentar(issue, comentarioTransicion({ de: p.de, a: p.a, origen: 'sistema', motivo: p.motivo }));
   return p.a;
@@ -24,6 +25,27 @@ export async function pasarA(gh: ClienteGitHub, issue: number, p: { de: string; 
 export function bloquearSiSigue(gh: ClienteGitHub, issue: number, etiqueta: string, motivo: string): Promise<string> {
   return pasarA(gh, issue, { de: etiqueta, a: 'factory:bloqueada', motivo });
 }
+
+/** Una persona puede mover o cerrar el issue en cualquier momento: su decisión manda. */
+export async function leerSiSigue(gh: ClienteGitHub, issue: number, etiqueta: string) {
+  const leido = await gh.leerIssue(issue);
+  const { estado } = leerEstado(leido.etiquetas);
+  return { issue: leido, estado, sigue: leido.abierto && estado === etiqueta };
+}
+
+/** Cómo acabó el agente. Si se canceló sin dejar nada, en pausa: se puede reanudar. */
+export function resultadoDe(ejecucion: Ejecucion<unknown> | null, cancelado: boolean): { resultado: Resultado; interrumpido: boolean } {
+  const interrumpido = cancelado && !ejecucion;
+  return { resultado: ejecucion?.resultado ?? (interrumpido ? 'en-pausa' : 'fallo'), interrumpido };
+}
+
+export const MOTIVO_INTERRUMPIDO = 'el trabajo de agente se canceló o perdió su turno';
+
+/** Lo que se registra cuando el issue cambió de manos y no se publica nada. */
+export const cambioDeManos = (estado: string | null, resultadoAgente: Resultado) => ({
+  estado: estado ?? 'sin estado', resultado: resultadoAgente === 'termino' ? 'bloqueada' as const : resultadoAgente,
+  motivo: 'el issue cambió mientras el agente trabajaba: no se publica nada',
+});
 
 const tituloPr = (issue: number, titulo: string) => `Tarea #${issue}: ${titulo.replace(/\s+/g, ' ').trim()}`.slice(0, 200);
 
@@ -37,29 +59,19 @@ export async function publicarTarea(gh: ClienteGitHub, repo: RepoTarea, p: {
   cancelado: boolean;
 }): Promise<{ estado: string; resultado: Resultado; motivo: string }> {
   const { ejecucion } = p;
-  const interrumpido = p.cancelado && !ejecucion;
-  const resultadoAgente: Resultado = ejecucion?.resultado ?? (interrumpido ? 'en-pausa' : 'fallo');
+  const { resultado: resultadoAgente, interrumpido } = resultadoDe(ejecucion, p.cancelado);
   const rama = ramaDeTarea(p.issue);
-  const cambioDeManos = (estado: string | null) => ({
-    estado: estado ?? 'sin estado', resultado: resultadoAgente === 'termino' ? 'bloqueada' as const : resultadoAgente,
-    motivo: 'la tarea cambió mientras el agente trabajaba: no se publica nada',
-  });
-  // Una persona puede mover o cerrar la tarea en cualquier momento: su decisión manda.
-  const leer = async () => {
-    const issue = await gh.leerIssue(p.issue);
-    const { estado } = leerEstado(issue.etiquetas);
-    return { issue, estado, sigue: issue.abierto && estado === p.etiqueta };
-  };
+  const leer = () => leerSiSigue(gh, p.issue, p.etiqueta);
 
   const antes = await leer();
-  if (!antes.sigue) return cambioDeManos(antes.estado);
+  if (!antes.sigue) return cambioDeManos(antes.estado, resultadoAgente);
   const { issue } = antes;
 
   // El parche solo se abre si el agente terminó.
   const aplicado = resultadoAgente === 'termino' ? repo.aplicar() : SIN_CAMBIOS;
   let pr = 'error' in aplicado ? null : await gh.buscarPr(rama);
   const decision = ((): ReturnType<typeof decidirPublicacion> => {
-    if (interrumpido) return { accion: 'pausar', motivo: 'el trabajo de agente se canceló o perdió su turno' };
+    if (interrumpido) return { accion: 'pausar', motivo: MOTIVO_INTERRUMPIDO };
     if ('error' in aplicado) return { accion: 'bloquear', motivo: aplicado.error };
     // Sin cambios nuevos solo hay algo que publicar si una publicación anterior subió la rama y no llegó a abrir el PR.
     const nadaNuevo = aplicado.archivos.length === 0 && !(aplicado.ramaPrevia && pr === null);
@@ -71,7 +83,7 @@ export async function publicarTarea(gh: ClienteGitHub, repo: RepoTarea, p: {
 
   if (decision.accion === 'publicar' && !('error' in aplicado)) {
     const ahora = await leer();
-    if (!ahora.sigue) return cambioDeManos(ahora.estado);
+    if (!ahora.sigue) return cambioDeManos(ahora.estado, resultadoAgente);
     if (aplicado.archivos.length > 0) repo.subir(`Tarea #${p.issue}`);
     pr ??= await gh.crearPr({ titulo: tituloPr(p.issue, issue.titulo), cuerpo: cuerpoPr(p.issue, ejecucion?.salida ?? null), rama });
     try {

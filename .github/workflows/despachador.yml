@@ -41,7 +41,7 @@ permissions:
 
 jobs:
   # Decide si el evento ejecuta un rol. Solo mira issues: los PR no llegan a ninguno de estos trabajos.
-  # Si va a trabajar el implementador, reúne aquí el texto de la tarea: filtrarlo exige consultar permisos.
+  # Si va a trabajar un agente, reúne aquí el texto que va a leer: filtrarlo exige consultar permisos.
   guardia:
     if: github.event_name == 'issues'
     runs-on: ubuntu-24.04
@@ -82,7 +82,8 @@ jobs:
       - name: Reunir el texto de la tarea
         if: >-
           steps.guardia.outputs.accion == 'ejecutar' &&
-          (github.event.label.name == 'factory:implementar' || github.event.label.name == 'factory:cambios-pedidos')
+          (github.event.label.name == 'factory:lista' || github.event.label.name == 'factory:implementar' ||
+          github.event.label.name == 'factory:cambios-pedidos')
         working-directory: .factory-src
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
@@ -92,11 +93,112 @@ jobs:
         run: npx tsx scripts/cli/preparar-tarea.ts --issue "$ISSUE" --etiqueta "$ETIQUETA" --salida "$RUNNER_TEMP/tarea/tarea.json"
       - if: >-
           steps.guardia.outputs.accion == 'ejecutar' &&
-          (github.event.label.name == 'factory:implementar' || github.event.label.name == 'factory:cambios-pedidos')
+          (github.event.label.name == 'factory:lista' || github.event.label.name == 'factory:implementar' ||
+          github.event.label.name == 'factory:cambios-pedidos')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tarea
           path: ${{ runner.temp }}/tarea
+          retention-days: 1
+          overwrite: true
+
+  # El planificador solo lee, y trabaja sobre main: no instala ni ejecuta nada del producto, ni deja ningún parche.
+  planificar-agente:
+    needs: guardia
+    if: needs.guardia.outputs.accion == 'ejecutar' && github.event.label.name == 'factory:lista'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    concurrency:
+      group: factory-agente-${{ github.repository }}
+      cancel-in-progress: false
+    outputs:
+      intento: ${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: jordin-garcia/software-factory
+          ref: ${{ inputs.version_factory }}
+          path: .factory-src
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: .factory-src
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: producto
+          persist-credentials: false
+      - name: Instalar Claude Code y su sandbox
+        working-directory: .factory-src
+        run: npx tsx scripts/cli/preparar-agente.ts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tarea
+          path: ${{ runner.temp }}/tarea
+      - name: Ejecutar el planificador
+        working-directory: .factory-src
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: >-
+          npx tsx scripts/cli/ejecutar-rol.ts planificador --tarea "$RUNNER_TEMP/tarea/tarea.json"
+          --producto "$GITHUB_WORKSPACE/producto" --salida "$RUNNER_TEMP/plan"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plan-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/plan
+          retention-days: 1
+
+  # También si el agente falló o se canceló, o si la guardia falló después de decidir: la especificación no se queda a medias.
+  planificar-publicar:
+    needs: [guardia, planificar-agente]
+    if: >-
+      always() && needs.guardia.outputs.accion == 'ejecutar' && github.event.label.name == 'factory:lista' &&
+      (needs.planificar-agente.result != 'skipped' || needs.guardia.result == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: jordin-garcia/software-factory
+          ref: ${{ inputs.version_factory }}
+          path: .factory-src
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: .factory-src
+      - name: Descargar el trabajo del agente
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plan-${{ needs.planificar-agente.outputs.intento }}
+          path: ${{ runner.temp }}/plan
+      - id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ inputs.app_client_id }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-issues: write
+      - name: Publicar el plan
+        working-directory: .factory-src
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          ISSUE: ${{ needs.guardia.outputs.issue }}
+          ETIQUETA: ${{ github.event.label.name }}
+          CANCELADO: ${{ needs.planificar-agente.result == 'cancelled' && '--cancelado' || '' }}
+        run: >-
+          npx tsx scripts/cli/publicar-plan.ts --issue "$ISSUE" --etiqueta "$ETIQUETA"
+          --entrada "$RUNNER_TEMP/plan" --resumen "$RUNNER_TEMP/resumen.json" ${CANCELADO:+"$CANCELADO"}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: resumen
+          path: ${{ runner.temp }}/resumen.json
           retention-days: 1
           overwrite: true
 
@@ -223,9 +325,13 @@ jobs:
           retention-days: 1
           overwrite: true
 
+  # Cada evento lanza un solo rol: el artefacto `resumen` es del único trabajo de publicación que corrió.
   registrar:
-    needs: implementar-publicar
-    if: always() && needs.implementar-publicar.result != 'skipped' && needs.implementar-publicar.result != 'cancelled'
+    needs: [planificar-publicar, implementar-publicar]
+    if: >-
+      always() &&
+      ((needs.planificar-publicar.result != 'skipped' && needs.planificar-publicar.result != 'cancelled') ||
+      (needs.implementar-publicar.result != 'skipped' && needs.implementar-publicar.result != 'cancelled'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

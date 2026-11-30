@@ -1,6 +1,7 @@
+import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import {
-  type ConfigRol, MAX_BYTES_PROMPT, ROLES, type Tarea, VERSION_CLAUDE_CODE, ajustesClaude, componerPrompt,
+  type ConfigRol, ESQUEMAS, MAX_BYTES_PROMPT, ROLES, type Tarea, VERSION_CLAUDE_CODE, ajustesClaude, componerPrompt,
   construirArgsClaude, elegirModelo,
 } from '../scripts/lib/roles.js';
 
@@ -34,6 +35,17 @@ describe('ROLES', () => {
   test('solo el implementador edita', () => expect(ROLES.implementador.herramientas).toContain('Edit(./**)'));
 
   test('la versión de Claude Code es exacta', () => expect(VERSION_CLAUDE_CODE).toMatch(/^\d+\.\d+\.\d+$/));
+});
+
+describe('ESQUEMAS', () => {
+  test.each(['planificador', 'implementador'] as const)('%s tiene instrucciones y un esquema que exige todos sus campos', rol => {
+    expect(existsSync(`roles/${rol}.md`)).toBe(true);
+    const esquema = JSON.parse(readFileSync(ESQUEMAS[rol]!, 'utf8'));
+    expect(esquema.additionalProperties).toBe(false);
+    expect(esquema.required.toSorted()).toEqual(Object.keys(esquema.properties).toSorted());
+  });
+
+  test('cada rol tiene el suyo', () => expect(ESQUEMAS.planificador).not.toBe(ESQUEMAS.implementador));
 });
 
 describe('construirArgsClaude', () => {
