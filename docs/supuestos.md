@@ -222,6 +222,43 @@ Con un proyecto hostil y herramientas con ruta (`Read(./**)`, `Edit(./**)`):
 - No se probó en vivo: rechazar un plan y volver a pedirlo, la pausa por cupo, la cancelación ni el bloqueo por un plan que no vale. Lo cubren los tests.
 - El issue #1 se conserva para la Tarea 14.
 
+## Crear tareas (Tarea 14, 2026-11-30)
+
+**Precisiones al plan:**
+
+- `liberarSiguiente` está en `scripts/cli/tareas-io.ts`, porque llama a la API. Para la Tarea 17, `liberar` hace lo mismo y además dice por qué no liberó nada (`nada`, `completa`, `detenida` o `atascada`).
+- **Texto de la tarea.** El cuerpo lleva el texto del plan literal, en bloques de código con una valla más larga que sus acentos graves: `<` y `>` se quedan. Solo se cambia `<!--`, y `reunirTarea` lo restaura en los issues de la aplicación. Lo que no se ve sale escrito como en el plan, salvo el tabulador. El título no cabe en un bloque y llega al PR y al commit de fusión (`COMMIT_OR_PR_TITLE`), así que pierde `@`, `#`, `GH-n`, `://`, `<`, `>` y los corchetes: un `Fixes #1` cerraría otro issue y un `[skip ci]` apagaría el CI de `main`.
+- **Qué es una tarea.** `leerMarcadorTarea` solo mira el cuerpo. `leerTarea` exige además que el issue sea de la aplicación, y es la que hay que usar. El marcador tiene que ser la última línea y el único.
+- **Índice.** Como el plan, se compara entero con el que publicaría la factory, y si el más reciente no vale no se vuelve a uno anterior. Uno anterior al último plan no cuenta. Uno editado bloquea: para recuperarse se borra el comentario y se vuelve a poner `factory:plan-aprobado`.
+- **Relanzar.** Sin índice, se aprovechan las tareas de la aplicación cuyo cuerpo es exactamente el que saldría de este plan, en cualquier estado de tarea y también las hechas y cerradas: crearlas otra vez repetiría su trabajo. Una abierta que no coincide, dos para lo mismo o una fusionada y cerrada sin verificar bloquean y se nombran. Una cerrada sin hacer no cuenta: si sigue en el plan, se crea de nuevo. Con un plan nuevo después de crear tareas, hay que cerrar antes las que sobren.
+- **Liberar.** Exige el índice, la especificación en `factory:en-curso` y que cada issue del índice sea esa tarea de esa especificación. Además de las reglas del plan, no libera nada si una tarea posterior no está pendiente ni hecha: van de una en una.
+- **Fallos.** Si falla después de pasar a `factory:en-curso`, la especificación queda bloqueada y se puede relanzar con `factory:plan-aprobado`. También se bloquea si no se sabe qué tarea toca o si están todas hechas. El trabajo corre aunque la guardia falle después de decidir, pero no si una persona cancela el run.
+- **Concurrencia.** Una cola por issue, aparte de la de los agentes.
+- `permisos-io.ts` expone `validarAppLogin`, y el título del PR se corta con `recortar`, que no parte un emoji. `renderizarComentarioPlan` no cambia.
+
+**Factory apagada:** `crear-tareas` corre igual y la tarea liberada se queda en `factory:implementar` sin arrancar. No pierde su estado, pero hasta la Tarea 18 hay que volver a poner la etiqueta a mano al encenderla.
+
+**Pendiente para la Tarea 18:**
+
+- Una especificación en `factory:en-curso` cuya primera tarea sin hacer está en `factory:pendiente` se queda parada si el proceso muere entre cambiar el estado y liberar, si GitHub no responde tampoco al bloquear, o si una lectura llega atrasada. La reconciliación debería llamar a `liberarSiguiente`: se puede llamar más de una vez.
+- Si fallan `npm ci`, la petición del token o el runner, la especificación se queda en `factory:plan-aprobado` sin respuesta. Es un estado que la reconciliación ya reintenta, y relanzar no duplica nada.
+- Si el comentario de un bloqueo falla después de cambiar la etiqueta, queda bloqueada sin explicación. Ya pasaba en los demás roles.
+
+**Pendiente para la Tarea 19:** la entrada de `crear-tareas` sale con duración 0, porque sin agente `conResumen` usa la misma hora de inicio y de fin.
+
+**Revisión y mutaciones:** dos pasadas con contexto nuevo. La primera encontró un fallo grave (borrar el índice volvía a crear y lanzar una tarea ya hecha) y la segunda, uno medio (dos tareas en marcha a la vez). Los dos están corregidos, con tests. Los últimos arreglos no tuvieron una tercera pasada; sí mutaciones. De 155 mutaciones sobreviven tres, equivalentes.
+
+**Verificación manual en `proyecto-prueba` (2026-11-30, despachador `a700c8a`, `sonnet`):**
+
+- El despachador se actualizó con el [PR #8](https://github.com/jordin-garcia/proyecto-prueba/pull/8). `enforce_admins` estuvo desactivado 10 segundos para fusionarlo, y la API confirma que volvió a quedar activo.
+- Step 7 ([run](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/46492010456)): al aprobar el plan del [issue #1](https://github.com/jordin-garcia/proyecto-prueba/issues/1) se crearon [#9](https://github.com/jordin-garcia/proyecto-prueba/issues/9) y [#10](https://github.com/jordin-garcia/proyecto-prueba/issues/10), enlazados al #1. El #1 quedó en `factory:en-curso` con su índice, la #9 pasó a `factory:implementar` y arrancó el implementador, y la #10 sigue en `factory:pendiente`. La entrada de `crear-tareas` está en `factory-datos`. Es la primera vez que se aprueba un plan en vivo: `leerPlanAprobado` lo aceptó.
+- El orden fue el previsto: tareas en `factory:pendiente`, índice, `factory:en-curso` y `factory:implementar`. Los eventos de la aplicación pasaron la guardia: `factory:pendiente` y `factory:en-curso` no lanzaron nada, y `factory:implementar`, un solo implementador.
+- El cuerpo de la #10 conserva `<Pie fecha={new Date()} />`. El registro del flujo no contiene texto del plan. El cuerpo, también con un texto hostil, se comprobó antes con la API de Markdown de GitHub: el único enlace es `#1`.
+- El implementador ([run](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/46492164531)) abrió el [PR #11](https://github.com/jordin-garcia/proyecto-prueba/pull/11), con 41 líneas añadidas y 2 quitadas en los cuatro archivos del plan y los seis checks de `ci` en verde, y la #9 está en `factory:en-revision`. 10 turnos, 22 s, 0,09 USD estimados, ningún permiso denegado. Cupo de 5 h antes del rol: 35 %.
+- No se probó en vivo: el bloqueo por un plan que no vale, el relanzamiento tras un fallo, replanificar con tareas creadas, la factory apagada ni liberar la segunda tarea (Tarea 17). Tampoco que el implementador reciba literal el `<Pie …>`, porque la #10 aún no se ha implementado. Lo cubren los tests, con un repositorio en memoria.
+- Se conservan los issues #1, #9 y #10 y el PR #11. El PR #11 y el [PR #5](https://github.com/jordin-garcia/proyecto-prueba/pull/5) tocan los dos `src/App.tsx`: chocarán cuando se fusione uno.
+- `actualizar-claude-code.yml` no había corrido a las 19:14 UTC, casi 13 horas después de su primera hora programada. No hay PR ni issues abiertos en `software-factory`.
+
 ## Restos de los experimentos
 
 Estado tras la limpieza del 2026-11-26:
