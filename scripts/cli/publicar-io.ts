@@ -4,7 +4,7 @@ import type { ConfigClasificador } from '../lib/clasificador.js';
 import { comentarioTransicion, leerEstado } from '../lib/estados.js';
 import type { ClienteGitHub } from '../lib/github.js';
 import {
-  type Ejecucion, cuerpoPr, decidirPublicacion, desenlace, motivoBloqueo, ramaDeTarea,
+  type Ejecucion, cuerpoPr, decidirPublicacion, desenlace, motivoBloqueo, ramaDeTarea, recortar,
 } from '../lib/publicacion.js';
 import type { Resultado } from '../lib/tipos.js';
 import type { RepoTarea } from './parche-io.js';
@@ -47,7 +47,7 @@ export const cambioDeManos = (estado: string | null, resultadoAgente: Resultado)
   motivo: 'el issue cambió mientras el agente trabajaba: no se publica nada',
 });
 
-const tituloPr = (issue: number, titulo: string) => `Tarea #${issue}: ${titulo.replace(/\s+/g, ' ').trim()}`.slice(0, 200);
+const tituloPr = (issue: number, titulo: string) => recortar(`Tarea #${issue}: ${titulo.replace(/\s+/g, ' ').trim()}`, 200);
 
 type Aplicado = ReturnType<RepoTarea['aplicar']>;
 

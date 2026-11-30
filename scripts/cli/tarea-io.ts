@@ -4,6 +4,7 @@ import type { ClienteGitHub } from '../lib/github.js';
 import { sinMarcadorPlan } from '../lib/plan.js';
 import { ramaDeTarea } from '../lib/publicacion.js';
 import type { Tarea } from '../lib/roles.js';
+import { textoTarea } from '../lib/tareas.js';
 import { crearPermisoDe, puedeEscribir } from './permisos-io.js';
 
 export async function reunirTarea(gh: ClienteGitHub, p: { issue: number; etiqueta: string; appLogin: string }): Promise<Tarea> {
@@ -25,5 +26,6 @@ export async function reunirTarea(gh: ClienteGitHub, p: { issue: number; etiquet
     if (t.autor === p.appLogin && t.cuerpo.includes('<!-- factory:transicion ')) continue;
     if (puedeEscribir(await permisoDe(t.autor))) comentarios.push({ autor: t.autor, cuerpo });
   }
-  return { issue: p.issue, etiqueta: p.etiqueta, titulo: issue.titulo, cuerpo: issue.cuerpo, comentarios };
+  const cuerpo = issue.autor === p.appLogin ? textoTarea(issue.cuerpo) : issue.cuerpo;
+  return { issue: p.issue, etiqueta: p.etiqueta, titulo: issue.titulo, cuerpo, comentarios };
 }

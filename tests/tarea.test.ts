@@ -292,6 +292,16 @@ describe('publicarTarea', () => {
     expect(f.comentarios[0]).not.toMatch(/cupo/);
   });
 
+  test('un título largo no se corta por la mitad de un emoji', async () => {
+    const f = falso();
+    const { leerIssue } = f.cliente;
+    f.cliente.leerIssue = async n => ({ ...await leerIssue(n), titulo: '😀'.repeat(120) });
+    await publicarTarea(f.cliente, repo(), p);
+    expect(f.prs[0].titulo).not.toMatch(/\p{Surrogate}/u);
+    expect(f.prs[0].titulo.length).toBeGreaterThan(190);
+    expect(f.prs[0].titulo.length).toBeLessThanOrEqual(200);
+  });
+
   test('si el título tiene saltos de línea no rompe el del PR', async () => {
     const f = falso();
     f.cliente.leerIssue = async () => ({

@@ -87,13 +87,28 @@ export function leerEnlaces(salida: string): string[] {
 
 const MAX_TEXTO = 4_000;
 
+/** Los primeros caracteres de un texto, sin partir ninguno: un emoji ocupa dos unidades. */
+export function recortar(texto: string, maximo: number): string {
+  let corto = '';
+  for (const c of texto) {
+    if (corto.length + c.length > maximo) break;
+    corto += c;
+  }
+  return corto;
+}
+
+/** La valla de un bloque de código que el texto no puede cerrar. */
+export function valla(texto: string): string {
+  const mayor = (texto.match(/`+/g) ?? []).reduce((n, g) => Math.max(n, g.length), 2);
+  return '`'.repeat(mayor + 1);
+}
+
 /** Bloque de código con el texto del agente: GitHub no procesa en él menciones, cierres de issues ni HTML. */
 export function bloque(texto: string, maximo = MAX_TEXTO): string {
   // También `>`: comentarioTransicion quita los `-->` después, y eso juntaría acentos graves hasta cerrar la valla.
   const limpio = texto.replaceAll('<', '‹').replaceAll('>', '›').slice(0, maximo);
-  const mayor = (limpio.match(/`+/g) ?? []).reduce((n, g) => Math.max(n, g.length), 2);
-  const valla = '`'.repeat(mayor + 1);
-  return `${valla}text\n${limpio}\n${valla}`;
+  const v = valla(limpio);
+  return `${v}text\n${limpio}\n${v}`;
 }
 
 function textoDe(s: SalidaImplementador): string {

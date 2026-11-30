@@ -2,6 +2,7 @@ name: despachador
 
 # Flujo reutilizable al que llama el factory.yml de cada proyecto. Solo conecta: la lógica está en scripts/.
 # Cada rol se parte en un trabajo de agente, sin ningún token de escritura, y uno de publicación, determinista.
+# crear-tareas no lleva agente: es un único trabajo determinista.
 on:
   workflow_call:
     inputs:
@@ -202,6 +203,51 @@ jobs:
           retention-days: 1
           overwrite: true
 
+  # Sin agente ni cupo: crea los issues del plan aprobado y libera el primero. No clona nada del producto.
+  # También si la guardia falló después de decidir: la especificación no se queda a medias.
+  crear-tareas:
+    needs: guardia
+    if: >-
+      !cancelled() && needs.guardia.outputs.accion == 'ejecutar' && github.event.label.name == 'factory:plan-aprobado'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: factory-crear-tareas-${{ github.repository }}-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: jordin-garcia/software-factory
+          ref: ${{ inputs.version_factory }}
+          path: .factory-src
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: .factory-src
+      - id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ inputs.app_client_id }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-issues: write
+      - name: Crear las tareas
+        working-directory: .factory-src
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          FACTORY_APP_LOGIN: ${{ inputs.app_login }}
+          ISSUE: ${{ needs.guardia.outputs.issue }}
+          ETIQUETA: ${{ github.event.label.name }}
+        run: npx tsx scripts/cli/crear-tareas.ts --issue "$ISSUE" --etiqueta "$ETIQUETA" --resumen "$RUNNER_TEMP/resumen.json"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: resumen
+          path: ${{ runner.temp }}/resumen.json
+          retention-days: 1
+          overwrite: true
+
   # Sin tokens de GitHub: solo el de Claude, y solo en el último paso de agente.
   # Lo que se ejecuta fuera del sandbox sale de main, porque la rama de la tarea la escribió un agente.
   implementar-agente:
@@ -327,10 +373,11 @@ jobs:
 
   # Cada evento lanza un solo rol: el artefacto `resumen` es del único trabajo de publicación que corrió.
   registrar:
-    needs: [planificar-publicar, implementar-publicar]
+    needs: [planificar-publicar, crear-tareas, implementar-publicar]
     if: >-
       always() &&
       ((needs.planificar-publicar.result != 'skipped' && needs.planificar-publicar.result != 'cancelled') ||
+      (needs.crear-tareas.result != 'skipped' && needs.crear-tareas.result != 'cancelled') ||
       (needs.implementar-publicar.result != 'skipped' && needs.implementar-publicar.result != 'cancelled'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10

@@ -30,11 +30,17 @@ const PARES = [
     etiquetas: ['factory:implementar', 'factory:cambios-pedidos'],
   },
 ];
+/** El paso que no lleva agente: no gasta cupo ni recibe el token de Claude. */
+const CREAR = 'crear-tareas';
+/** Los trabajos que cambian el issue y dejan un resumen. */
+const PUBLICACIONES = [...PARES.map(p => p.publicar), CREAR];
 const ESTADOS = [...ETIQUETAS.map(e => e.nombre), 'bug'];
 
 type Resultado = 'success' | 'failure' | 'cancelled' | 'skipped';
 interface Contexto {
   evento?: string; etiqueta?: string; accion?: string; needs?: Record<string, Resultado>; pasos?: Record<string, Record<string, string>>;
+  /** Una persona canceló el run entero. */
+  cancelado?: boolean;
 }
 
 /** Evalúa un `if` de los flujos. Sin función de estado, GitHub añade success(): que no falle ni se salte nada de lo que necesita. */
@@ -44,8 +50,8 @@ function corre(condicion: string | undefined, c: Contexto): boolean {
   const github = { event_name: c.evento ?? 'issues', event: { label: { name: c.etiqueta ?? '' } } };
   const js = (condicion ?? 'success()').replace(/\b(needs|steps)\.([\w-]+)/g, '$1["$2"]');
   const exito = Object.values(c.needs ?? {}).every(r => r === 'success');
-  const valor = new Function('needs', 'steps', 'github', 'always', 'success', `return Boolean(${js})`)(
-    needs, steps, github, () => true, () => exito) as boolean;
+  const valor = new Function('needs', 'steps', 'github', 'always', 'success', 'cancelled', `return Boolean(${js})`)(
+    needs, steps, github, () => true, () => exito, () => c.cancelado ?? false) as boolean;
   return /\b(always|success|failure|cancelled)\(\)/.test(condicion ?? '') ? valor : exito && valor;
 }
 
@@ -59,7 +65,7 @@ describe('trabajos del despachador', () => {
 
   test('están los trabajos del plan', () =>
     expect(Object.keys(despachador.jobs).toSorted()).toEqual(
-      ['guardia', 'implementar-agente', 'implementar-publicar', 'planificar-agente', 'planificar-publicar', 'registrar']));
+      ['crear-tareas', 'guardia', 'implementar-agente', 'implementar-publicar', 'planificar-agente', 'planificar-publicar', 'registrar']));
 
   // Los PR no llegan a estos trabajos: ni de un fork ni del propio repositorio.
   test('la guardia solo corre con eventos de issues y los demás dependen de ella', () => {
@@ -308,9 +314,95 @@ describe('trabajos de publicación', () => {
   });
 });
 
+describe('crear-tareas', () => {
+  const t = despachador.jobs[CREAR];
+  const etiqueta = 'factory:plan-aprobado';
+  const con = (resto: Contexto = {}) => corre(t.if, { etiqueta, accion: 'ejecutar', needs: { guardia: 'success' }, ...resto });
+
+  test('solo espera a la guardia', () => expect(necesita(t)).toEqual(['guardia']));
+
+  test.each(ESTADOS)('con %s solo corre si es plan-aprobado', e => expect(con({ etiqueta: e })).toBe(e === etiqueta));
+  test.each(['ignorar', 'bloquear', 'esperar', ''])('si la guardia decide %j no corre', accion => expect(con({ accion })).toBe(false));
+
+  // La especificación no puede quedarse en plan-aprobado sin respuesta.
+  test.each(['failure', 'cancelled'] as const)('corre aunque la guardia acabe en %s después de decidir', guardia =>
+    expect(con({ needs: { guardia } })).toBe(true));
+  test('si la guardia falla antes de decidir, no corre', () => expect(con({ needs: { guardia: 'failure' }, accion: '' })).toBe(false));
+  test('si una persona cancela el run, no corre', () => expect(con({ cancelado: true })).toBe(false));
+
+  // Determinista: ni agente, ni cupo, ni código del producto.
+  test('no recibe el token de Claude ni ejecuta ningún agente', () =>
+    expect(texto(t)).not.toMatch(/CLAUDE_CODE|ejecutar-rol|preparar-agente|download-artifact|GITHUB_TOKEN|github\.token/));
+
+  test('no clona, instala ni ejecuta nada del producto', () => {
+    const clones = t.steps.filter(s => s.uses?.startsWith('actions/checkout@'));
+    expect(clones.map(s => [s.with?.repository, s.with?.path])).toEqual([['jordin-garcia/software-factory', '.factory-src']]);
+    expect(t.steps.flatMap(s => s.run ?? [])).toEqual([
+      'npm ci', 'npx tsx scripts/cli/crear-tareas.ts --issue "$ISSUE" --etiqueta "$ETIQUETA" --resumen "$RUNNER_TEMP/resumen.json"',
+    ]);
+    expect(t.steps.filter(s => s.run && s['working-directory'] !== '.factory-src')).toEqual([]);
+    expect(t.steps.flatMap(s => s.uses?.split('@')[0] ?? [])).toEqual([
+      'actions/checkout', 'actions/setup-node', 'actions/create-github-app-token', 'actions/upload-artifact',
+    ]);
+  });
+
+  test('su token solo puede escribir en issues, y solo lo recibe el paso que crea las tareas', () => {
+    const tokens = t.steps.filter(s => s.uses?.startsWith('actions/create-github-app-token@'));
+    expect(tokens.map(s => s.with)).toEqual([{
+      'client-id': '${{ inputs.app_client_id }}', 'private-key': '${{ secrets.FACTORY_APP_PRIVATE_KEY }}', 'permission-issues': 'write',
+    }]);
+    expect(t.env).toBeUndefined();
+    const pasos = t.steps.filter(s => s.env);
+    expect(pasos.map(s => s.env)).toEqual([{
+      GH_TOKEN: '${{ steps.token.outputs.token }}', FACTORY_APP_LOGIN: '${{ inputs.app_login }}',
+      ISSUE: '${{ needs.guardia.outputs.issue }}', ETIQUETA: '${{ github.event.label.name }}',
+    }]);
+    expect(pasos[0].run).toContain('crear-tareas.ts');
+  });
+
+  test('no tiene nada más: ni entorno, ni permisos propios, ni valores por defecto', () =>
+    expect(Object.keys(t).toSorted()).toEqual(['concurrency', 'if', 'needs', 'runs-on', 'steps', 'timeout-minutes']));
+
+  // Dos a la vez podrían crear las mismas tareas. No comparte cola con los agentes: un tercer trabajo podría cancelarlo.
+  test('espera su turno por issue, sin cancelar al que está en curso', () =>
+    expect(t.concurrency).toEqual({ group: 'factory-crear-tareas-${{ github.repository }}-${{ github.event.issue.number }}', 'cancel-in-progress': false }));
+
+  test('sube siempre el resumen, también si falló', () => {
+    const paso = t.steps.at(-1)!;
+    expect(paso.if).toBe('always()');
+    expect(paso.with).toEqual({ name: 'resumen', path: '${{ runner.temp }}/resumen.json', 'retention-days': 1, overwrite: true });
+    expect(t['continue-on-error']).toBeUndefined();
+    for (const s of t.steps) expect(s['continue-on-error']).toBeUndefined();
+  });
+});
+
+// Crear una tarea pone esta etiqueta y dispara el despachador: no puede lanzar nada.
+test.each(['factory:pendiente', 'factory:en-curso'])('%s no lanza ningún trabajo después de la guardia', etiqueta => {
+  for (const [nombre, t] of trabajos) {
+    if (nombre === 'guardia' || nombre === 'registrar') continue;
+    const needs = Object.fromEntries(necesita(t).map(n => [n, n === 'guardia' ? 'success' : 'skipped'] as [string, Resultado]));
+    expect(corre(t.if, { etiqueta, accion: 'ejecutar', needs })).toBe(false);
+  }
+});
+
+describe('quién publica', () => {
+  test('son los que suben un resumen, y nadie más', () =>
+    expect(trabajos.filter(([, t]) => t.steps.some(s => s.with?.name === 'resumen' && s.uses?.includes('upload-artifact'))).map(([n]) => n).toSorted())
+      .toEqual(PUBLICACIONES.toSorted()));
+
+  test('cada evento lanza como mucho uno', () => {
+    for (const etiqueta of ESTADOS) {
+      const corren = PUBLICACIONES.filter(n => corre(despachador.jobs[n].if, {
+        etiqueta, accion: 'ejecutar', needs: Object.fromEntries(necesita(despachador.jobs[n]).map(x => [x, 'success'] as [string, Resultado])),
+      }));
+      expect(corren.length).toBeLessThanOrEqual(1);
+    }
+  });
+});
+
 describe('registrar', () => {
   const t = despachador.jobs.registrar;
-  const publicaciones = PARES.map(p => p.publicar);
+  const publicaciones = PUBLICACIONES;
   const con = (resultados: Record<string, Resultado>) =>
     corre(t.if, { needs: { ...Object.fromEntries(publicaciones.map(n => [n, 'skipped' as const])), ...resultados } });
 

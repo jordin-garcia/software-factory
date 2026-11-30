@@ -30,7 +30,7 @@ const INVISIBLES = new RegExp([
 ].join('|'), 'gu');
 
 /** Escribe el código de los caracteres que no se ven: quien aprueba tiene que ver lo mismo que se va a construir. */
-function hacerVisible(texto: string): string {
+export function hacerVisible(texto: string): string {
   return texto.replaceAll('\r\n', '\n').replace(INVISIBLES, c =>
     `[U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}]`);
 }
@@ -110,6 +110,20 @@ function leerMarcador(cuerpo: string): Plan | null {
   }
 }
 
+/** Los comentarios de la aplicación, del más viejo al más nuevo. Sin login, ninguno: el de una cuenta borrada también es ''. */
+export function propiosEnOrden(comentarios: Comentario[], appLogin: string): Comentario[] {
+  const instante = (c: Comentario) => {
+    const fecha = Date.parse(c.fecha);
+    return Number.isNaN(fecha) ? 0 : fecha;
+  };
+  // El orden de sort es estable: GitHub da la fecha en segundos, y con la misma manda el orden de la lista.
+  return comentarios.filter(c => appLogin !== '' && c.autor === appLogin).sort((a, b) => instante(a) - instante(b));
+}
+
+/** Dónde está el último comentario con un marcador de plan, aunque no valga, o -1. Recibe los de propiosEnOrden. */
+export const posicionUltimoPlan = (propios: Comentario[]): number =>
+  propios.findLastIndex(c => /<!--\s*factory:plan\s/.test(c.cuerpo));
+
 /**
  * El plan que se aprueba: el del comentario más reciente de la aplicación que lleve un marcador. Si ese no vale, null:
  * volver a uno anterior construiría un plan distinto del que vio quien aprobó.
@@ -117,15 +131,8 @@ function leerMarcador(cuerpo: string): Plan | null {
  * factory:lista. Así no valen un plan que no llegó a proponerse, uno rechazado, ni el anterior a uno borrado.
  */
 export function leerPlanAprobado(comentarios: Comentario[], appLogin: string): Plan | null {
-  // El autor de un comentario de una cuenta borrada también es ''.
-  if (appLogin === '') return null;
-  const instante = (c: Comentario) => {
-    const fecha = Date.parse(c.fecha);
-    return Number.isNaN(fecha) ? 0 : fecha;
-  };
-  // El orden de sort es estable: GitHub da la fecha en segundos, y con la misma manda el orden de la lista.
-  const propios = comentarios.filter(c => c.autor === appLogin).sort((a, b) => instante(a) - instante(b));
-  const ultimo = propios.findLastIndex(c => /<!--\s*factory:plan\s/.test(c.cuerpo));
+  const propios = propiosEnOrden(comentarios, appLogin);
+  const ultimo = posicionUltimoPlan(propios);
   if (ultimo < 0) return null;
   const transiciones = (lista: Comentario[]) => lista.flatMap(c => leerUltimaTransicion([c], appLogin) ?? []);
   if (transiciones(propios).length > 0) {
