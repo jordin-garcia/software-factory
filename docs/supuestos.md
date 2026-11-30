@@ -190,6 +190,12 @@ Con un proyecto hostil y herramientas con ruta (`Read(./**)`, `Edit(./**)`):
 - Si el trabajo de agente se cancela, la tarea pasa a `factory:en-pausa`.
 - Pendiente para la Tarea 18: un trabajo que espera su turno no vuelve a mirar el estado ni `FACTORY_ACTIVA` antes de gastar cupo.
 
+**Verificación manual en `proyecto-prueba` (2026-11-30, despachador `f582c6d`, `sonnet`):**
+
+- Step 10 ([issue #4](https://github.com/jordin-garcia/proyecto-prueba/issues/4), [PR #5](https://github.com/jordin-garcia/proyecto-prueba/pull/5)): PR de la aplicación con los seis checks de `ci` en verde, tarea en `factory:en-revision` y entrada en el registro. 11 turnos, 21 s, 0,10 USD estimados.
+- Step 11 ([issue #6](https://github.com/jordin-garcia/proyecto-prueba/issues/6)): sin PR, y tarea en `factory:bloqueada`. El agente se negó a tocar `.github/` y no cambió nada, así que el rechazo del parche por rutas prohibidas no llegó a ejercerse en vivo. Lo cubren los tests.
+- `rate_limit_event` puede llegar más de una vez por ejecución (dos en el Step 10). `extraerCupo` lee el primero, que es el de antes del rol.
+
 ## Restos de los experimentos
 
 Estado tras la limpieza del 2026-11-26:
