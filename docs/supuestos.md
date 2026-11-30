@@ -196,6 +196,32 @@ Con un proyecto hostil y herramientas con ruta (`Read(./**)`, `Edit(./**)`):
 - Step 11 ([issue #6](https://github.com/jordin-garcia/proyecto-prueba/issues/6)): sin PR, y tarea en `factory:bloqueada`. El agente se negó a tocar `.github/` y no cambió nada, así que el rechazo del parche por rutas prohibidas no llegó a ejercerse en vivo. Lo cubren los tests.
 - `rate_limit_event` puede llegar más de una vez por ejecución (dos en el Step 10). `extraerCupo` lee el primero, que es el de antes del rol.
 
+## Planificador (Tarea 13, 2026-11-30)
+
+**Precisiones al plan:**
+
+- `leerPlanAprobado` usa el comentario más reciente de la aplicación que lleve un marcador. Si ese no vale (dos marcadores, JSON que no cumple el esquema, comentario editado), devuelve `null` y no vuelve a uno anterior. Además, tiene que seguirle la transición `factory:lista` → `factory:plan-propuesto`, y después ninguna otra desde `factory:lista`. Así no valen un plan que no llegó a proponerse, uno rechazado ni el anterior a uno borrado. Si la aplicación no registró aún ninguna transición en el issue, esa condición no se exige.
+- El comentario se compara entero con el que publicaría la factory. Si una versión nueva cambia `renderizarComentarioPlan`, los planes pendientes de aprobar dejan de valer y hay que volver a pedirlos.
+- Un plan que no cabe en los 65 536 caracteres de un comentario bloquea la especificación. No se recorta: se aprobaría algo que no se ha visto.
+- En el texto visible, los caracteres que no se ven se escriben como `[U+XXXX]` y las líneas se parten a 100 columnas. No se detectan letras parecidas de otros alfabetos ni el reordenamiento de las que se escriben de derecha a izquierda.
+- El planificador no instala nada del producto y trabaja sobre `main`. Recibe el texto de sus planes anteriores, sin el marcador.
+- Si falla la publicación después de comentar el plan, se anula con otro comentario y la especificación queda en `factory:bloqueada`.
+
+**Para la Tarea 14:** `crear-tareas` tiene que bloquear con un motivo claro cuando `leerPlanAprobado` devuelva `null`.
+
+**Pendiente para la Tarea 18** (ya pasaba con el implementador; sale de la revisión y no se ha visto en vivo):
+
+- Solo se compara la etiqueta, no el run. Si se rechaza y se vuelve a pedir mientras un agente trabaja, puede publicarse el resultado del run viejo.
+- Entre la relectura y `setLabels` pasan milisegundos en los que un cambio de una persona se puede pisar o dejar dos estados: GitHub no ofrece un cambio condicional.
+- Si la guardia se cancela o agota su tiempo después de decidir, el trabajo de publicación no corre.
+
+**Verificación manual en `proyecto-prueba` (2026-11-30, despachador `15de5cf`, `opus`):**
+
+- Step 8 ([issue #1](https://github.com/jordin-garcia/proyecto-prueba/issues/1), [run](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/46361435086)): comentario con un plan de dos tareas, issue en `factory:plan-propuesto` y entrada en el registro. 14 turnos, 41 s, 0,20 USD estimados, ningún permiso denegado. `leerPlanAprobado` lee el plan del comentario real. GitHub lo renderiza en nueve bloques de código, sin enlaces ni menciones, y el registro del flujo no contiene el plan.
+- Claude Code 2.1.332 acepta en `--json-schema` las reglas `pattern`, `minItems`, `maxItems` y `maxLength`.
+- No se probó en vivo: rechazar un plan y volver a pedirlo, la pausa por cupo, la cancelación ni el bloqueo por un plan que no vale. Lo cubren los tests.
+- El issue #1 se conserva para la Tarea 14.
+
 ## Restos de los experimentos
 
 Estado tras la limpieza del 2026-11-26:
