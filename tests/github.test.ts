@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { aArchivoCambiado, aComentario, aIssue, aPermiso } from '../scripts/lib/github.js';
+import { aArchivoCambiado, aComentario, aComentarioEnCodigo, aIssue, aPermiso, etiquetasTras } from '../scripts/lib/github.js';
 
 describe('aPermiso', () => {
   test.each([
@@ -25,6 +25,23 @@ describe('aComentario', () => {
   test('un comentario sin autor ni cuerpo no rompe nada', () =>
     expect(aComentario({ user: null, created_at: '2026-01-01T00:00:00Z' }))
       .toEqual({ autor: '', cuerpo: '', fecha: '2026-01-01T00:00:00Z' }));
+});
+
+describe('etiquetasTras', () => {
+  test('quita y pone a la vez, y conserva las demás', () =>
+    expect(etiquetasTras(['bug', 'factory:implementar'], { quitar: ['factory:implementar'], poner: ['factory:en-revision'] }))
+      .toEqual(['bug', 'factory:en-revision']));
+  test('no repite una etiqueta que ya está', () =>
+    expect(etiquetasTras(['a'], { quitar: [], poner: ['a', 'b'] })).toEqual(['a', 'b']));
+  test('quitar una que no está no falla', () => expect(etiquetasTras(['a'], { quitar: ['x'], poner: [] })).toEqual(['a']));
+});
+
+describe('aComentarioEnCodigo', () => {
+  const c = { user: { login: 'ana' }, body: 'falta un test', created_at: '2026-01-01T00:00:00Z', path: 'src/a.ts' };
+
+  test('dice a qué línea se refiere', () => expect(aComentarioEnCodigo({ ...c, line: 7 }).cuerpo).toBe('src/a.ts:7\nfalta un test'));
+  test('si la línea ya no existe, dice el archivo', () => expect(aComentarioEnCodigo({ ...c, line: null }).cuerpo).toBe('src/a.ts\nfalta un test'));
+  test('vacío se queda vacío', () => expect(aComentarioEnCodigo({ ...c, body: '' }).cuerpo).toBe(''));
 });
 
 describe('aIssue', () => {

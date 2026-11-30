@@ -4,14 +4,13 @@ import type { ClienteGitHub } from '../lib/github.js';
 import {
   type EventoGuardia, type SalidasGuardia, consumeCupo, decidirGuardia, planificarBloqueo,
 } from '../lib/guardia.js';
-import type { Permiso } from '../lib/tipos.js';
+import { crearPermisoDe } from './permisos-io.js';
 
 export interface ConfigGuardia { activa: boolean; horario: string; zona: string; ahora: Date; appLogin: string }
 
 export async function atenderEvento(gh: ClienteGitHub, evento: EventoGuardia | null, config: ConfigGuardia):
   Promise<{ salidas: SalidasGuardia; motivo: string }> {
-  // Los corchetes no caben en el login de una persona: así nadie recibe los permisos de la aplicación por llamarse igual.
-  if (!/^[A-Za-z0-9-]+\[bot\]$/.test(config.appLogin)) throw new Error('FACTORY_APP_LOGIN no tiene el formato <slug>[bot]');
+  const permisoDe = crearPermisoDe(gh, config.appLogin);
 
   if (!evento) {
     return { salidas: { accion: 'ignorar', issue: null, tipo: null }, motivo: 'el evento no es un issue etiquetado' };
@@ -23,12 +22,6 @@ export async function atenderEvento(gh: ClienteGitHub, evento: EventoGuardia | n
   if (!tipo) {
     return { salidas: { accion: 'ignorar', issue: evento.issue, tipo: null }, motivo: 'la etiqueta no dispara ningún rol' };
   }
-
-  // La aplicación crea las tareas y mueve las etiquetas, pero no es colaboradora: la API no le da permiso.
-  const permisoDe = async (login: string): Promise<Permiso> => {
-    if (login === config.appLogin) return 'write';
-    return login === '' ? 'none' : gh.leerPermiso(login);
-  };
 
   // Las etiquetas se leen ahora y no del evento, que puede ser viejo.
   const issue = await gh.leerIssue(evento.issue);

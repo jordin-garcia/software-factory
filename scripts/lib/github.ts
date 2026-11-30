@@ -15,6 +15,13 @@ export interface ClienteGitHub {
   leerRevisiones(numero: number): Promise<Revision[]>;
   leerPermiso(usuario: string): Promise<Permiso>;
   leerArchivo(ruta: string, ref: string): Promise<string | null>;
+  /** Número del PR abierto de una rama de este repositorio, o null. */
+  buscarPr(rama: string): Promise<number | null>;
+  /** Todo lo que se ha escrito en un PR: conversación, revisiones y comentarios en el código. */
+  leerTextosPr(numero: number): Promise<Comentario[]>;
+  /** Abre un PR hacia main y devuelve su número. */
+  crearPr(p: { titulo: string; cuerpo: string; rama: string }): Promise<number>;
+  activarFusionAutomatica(pr: number): Promise<void>;
   cambiarEtiquetas(numero: number, p: { quitar: string[]; poner: string[] }): Promise<void>;
   comentar(numero: number, cuerpo: string): Promise<void>;
   crearIssue(p: { titulo: string; cuerpo: string; etiquetas: string[] }): Promise<number>;
@@ -48,6 +55,19 @@ export function aIssue(d: {
 
 export function aComentario(c: { user?: { login: string } | null; body?: string | null; created_at: string }): Comentario {
   return { autor: c.user?.login ?? '', cuerpo: c.body ?? '', fecha: c.created_at };
+}
+
+/** Comentario en el código de un PR, con el archivo y la línea delante. */
+export function aComentarioEnCodigo(c: {
+  user?: { login: string } | null; body?: string | null; created_at: string; path: string; line?: number | null;
+}): Comentario {
+  const lugar = c.line ? `${c.path}:${c.line}` : c.path;
+  return { ...aComentario(c), cuerpo: c.body ? `${lugar}\n${c.body}` : '' };
+}
+
+/** Las etiquetas de un issue después de un cambio. */
+export function etiquetasTras(actuales: string[], { quitar, poner }: { quitar: string[]; poner: string[] }): string[] {
+  return [...new Set([...actuales.filter(e => !quitar.includes(e)), ...poner])];
 }
 
 /** La API devuelve seis niveles; la factory solo distingue cuatro. `maintain` escribe y `triage` solo lee. */
@@ -110,15 +130,36 @@ export function crearCliente(token: string, repositorio: string): ClienteGitHub 
         throw e;
       }
     },
+    async buscarPr(rama) {
+      const { data } = await gh.rest.pulls.list({ ...base, head: `${owner}:${rama}`, state: 'open' });
+      return data[0]?.number ?? null;
+    },
+    async leerTextosPr(numero) {
+      const conversacion = await gh.paginate(gh.rest.issues.listComments, { ...base, issue_number: numero, per_page: 100 });
+      const revisiones = await gh.paginate(gh.rest.pulls.listReviews, { ...base, pull_number: numero, per_page: 100 });
+      const enCodigo = await gh.paginate(gh.rest.pulls.listReviewComments, { ...base, pull_number: numero, per_page: 100 });
+      return [
+        ...conversacion.map(aComentario),
+        ...revisiones.map(r => ({ autor: r.user?.login ?? '', cuerpo: r.body, fecha: r.submitted_at ?? '' })),
+        ...enCodigo.map(aComentarioEnCodigo),
+      ];
+    },
+    async crearPr({ titulo, cuerpo, rama }) {
+      const { data } = await gh.rest.pulls.create({ ...base, title: titulo, body: cuerpo, head: rama, base: 'main' });
+      return data.number;
+    },
+    async activarFusionAutomatica(pr) {
+      const { data } = await gh.rest.pulls.get({ ...base, pull_number: pr });
+      if (data.auto_merge) return;
+      await gh.graphql(
+        `mutation($pr: ID!) { enablePullRequestAutoMerge(input: { pullRequestId: $pr, mergeMethod: SQUASH }) { clientMutationId } }`,
+        { pr: data.node_id },
+      );
+    },
     async cambiarEtiquetas(numero, { quitar, poner }) {
-      for (const nombre of quitar) {
-        try {
-          await gh.rest.issues.removeLabel({ ...base, issue_number: numero, name: nombre });
-        } catch (e) {
-          if (!esNoEncontrado(e)) throw e;
-        }
-      }
-      if (poner.length > 0) await gh.rest.issues.addLabels({ ...base, issue_number: numero, labels: poner });
+      // En una sola llamada: con dos, un fallo entre ellas dejaría el issue sin estado.
+      const { data } = await gh.rest.issues.get({ ...base, issue_number: numero });
+      await gh.rest.issues.setLabels({ ...base, issue_number: numero, labels: etiquetasTras(aIssue(data).etiquetas, { quitar, poner }) });
     },
     async comentar(numero, cuerpo) {
       await gh.rest.issues.createComment({ ...base, issue_number: numero, body: cuerpo });

@@ -1,0 +1,78 @@
+name: actualizar-claude-code
+
+# Cada semana prueba la última versión de Claude Code y, si pasa, propone subirla con un PR que fusiona una persona.
+on:
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: actualizar-claude-code
+  cancel-in-progress: false
+
+jobs:
+  # Ejecuta una versión sin revisar: no tiene ningún token con escritura.
+  probar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      actualizar: ${{ steps.decidir.outputs.actualizar }}
+      version: ${{ steps.decidir.outputs.version }}
+      instalar: ${{ steps.instalar.outcome }}
+      tests: ${{ steps.tests.outcome }}
+      prueba: ${{ steps.prueba.outcome }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - id: decidir
+        run: npx tsx scripts/cli/probar-version.ts decidir
+      - id: instalar
+        if: steps.decidir.outputs.actualizar == 'true'
+        env:
+          VERSION: ${{ steps.decidir.outputs.version }}
+        run: npx tsx scripts/cli/preparar-agente.ts --version "$VERSION"
+      - id: tests
+        if: steps.decidir.outputs.actualizar == 'true'
+        run: npm test
+      - id: prueba
+        if: steps.decidir.outputs.actualizar == 'true'
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: npx tsx scripts/cli/probar-version.ts prueba
+
+  proponer:
+    needs: probar
+    if: ${{ always() && needs.probar.outputs.actualizar == 'true' && needs.probar.result != 'cancelled' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.FACTORY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+      - env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          VERSION: ${{ needs.probar.outputs.version }}
+          INSTALAR: ${{ needs.probar.outputs.instalar }}
+          TESTS: ${{ needs.probar.outputs.tests }}
+          PRUEBA: ${{ needs.probar.outputs.prueba }}
+        run: npx tsx scripts/cli/proponer-version.ts

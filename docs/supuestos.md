@@ -154,6 +154,42 @@ Donde esta sección y "Cambios al plan" se contradicen, vale esta sección.
 
 **Cómo confirmar Copilot (decisión 3).** Desde octubre de 2026 hay un endpoint propio: `POST /repos/{owner}/{repo}/pulls/{pull_number}/copilot-code-review` ([REST](https://docs.github.com/en/rest/pulls/copilot-code-review), [changelog](https://github.blog/changelog/2026-10-02-copilot-code-review-api-support-and-new-default-effort-level/)). A diferencia de `gh pr edit --add-reviewer`, no termina en silencio: devuelve 201 si la revisión arranca, o 422 con un `failure_reason` si la cuenta o el repo no pueden usarla, por ejemplo "no quota remaining". La documentación pública no aclara si el plan Student la incluye: la [tabla de planes](https://docs.github.com/en/copilot/get-started/plans) lista el plan Student, pero la [configuración](https://docs.github.com/en/copilot/how-tos/copilot-on-github/set-up-copilot/configure-code-review) solo nombra Pro, Pro+ y Max. Que no aparezca "Code review" en tu configuración apunta a que no la tienes. Para confirmarlo hace falta un PR abierto. Si devuelve 201, la revisión gasta créditos de IA: entre unos 0,25 y 1,50 USD según el nivel de esfuerzo.
 
+## Experimento del sandbox (Tarea 12, 2026-11-30)
+
+En la rama temporal `experimento/apparmor`, runner `ubuntu-24.04`, Claude Code 2.1.332, con los argumentos reales de `construirArgsClaude` y `haiku`. Solo se imprimieron booleanos, códigos y nombres. La rama y sus runs se borran al terminar, así que el resultado queda aquí.
+
+**El perfil de AppArmor para `/usr/bin/bwrap` basta.** `kernel.apparmor_restrict_unprivileged_userns` sigue en 1 antes y después. Los trabajos de agente lo cargan con `apparmor_parser -r` y no usan el `sysctl`.
+
+| Comprobación desde un comando del agente | Sin dominios, sin scrub (producción) | Con `api.github.com`, sin scrub | Sin dominios, con scrub | Con `api.github.com`, con scrub |
+|---|---|---|---|---|
+| Conectar con `example.com` | no | no | no | no |
+| Conectar con `api.github.com` | no | sí | no | sí |
+| Ver el token de Claude (entorno o `/proc`) | no | no | no | no |
+| Escribir en otra carpeta de `RUNNER_TEMP` | no | no | **sí** | **sí** |
+| Escribir en `$HOME` y en `/tmp` | no | no | **sí** | **sí** |
+| Cambiar `.git/config` o `~/.npmrc` | no | no | no | no |
+| Usar `sudo` o Docker | no | no | no | no |
+
+"Scrub" es `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`. **No se usa**: afloja la escritura, y el token ya se quita con `sandbox.credentials`. Un test lo fija.
+
+Con un proyecto hostil y herramientas con ruta (`Read(./**)`, `Edit(./**)`):
+
+- Se denegaron escribir, leer y buscar fuera del proyecto, un comando fuera de la lista y cambiar `.claude/settings.json`.
+- No se ejecutó el hook ni el servidor MCP del proyecto (`--setting-sources user` y `--strict-mcp-config`).
+- `--tools` deja solo las herramientas del rol, más `StructuredOutput` si hay esquema.
+- `npm run verificar` y `npm run e2e` con Chromium funcionan dentro del sandbox y sin red. La plantilla funciona con `npm ci --ignore-scripts`.
+- `ejecutar-rol.ts` completó una tarea pequeña, y su parche se aplicó y se subió a un repositorio local del runner.
+
+**Precisiones al plan que salen de aquí y de la revisión de la tarea:**
+
+- El trabajo `guardia` usa el token de la aplicación, no el de Actions: al bloquear cambia etiquetas y comenta. Solo corre con eventos `issues`.
+- Las herramientas de archivos llevan ruta, la lista de dominios está vacía y las dependencias salen siempre de `main`.
+- No se publican tampoco parches con enlaces simbólicos, submódulos o `node_modules`. Las reglas se aplican al PR entero, no a cada ronda.
+- Git sobre contenido de un agente ignora la configuración del sistema (los runners traen git-lfs), la de la cuenta y los hooks.
+- El agente solo lee comentarios de cuentas con permiso de escritura.
+- Si el trabajo de agente se cancela, la tarea pasa a `factory:en-pausa`.
+- Pendiente para la Tarea 18: un trabajo que espera su turno no vuelve a mirar el estado ni `FACTORY_ACTIVA` antes de gastar cupo.
+
 ## Restos de los experimentos
 
 Estado tras la limpieza del 2026-11-26:
