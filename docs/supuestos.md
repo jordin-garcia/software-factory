@@ -257,7 +257,60 @@ Con un proyecto hostil y herramientas con ruta (`Read(./**)`, `Edit(./**)`):
 - El implementador ([run](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/46492164531)) abrió el [PR #11](https://github.com/jordin-garcia/proyecto-prueba/pull/11), con 41 líneas añadidas y 2 quitadas en los cuatro archivos del plan y los seis checks de `ci` en verde, y la #9 está en `factory:en-revision`. 10 turnos, 22 s, 0,09 USD estimados, ningún permiso denegado. Cupo de 5 h antes del rol: 35 %.
 - No se probó en vivo: el bloqueo por un plan que no vale, el relanzamiento tras un fallo, replanificar con tareas creadas, la factory apagada ni liberar la segunda tarea (Tarea 17). Tampoco que el implementador reciba literal el `<Pie …>`, porque la #10 aún no se ha implementado. Lo cubren los tests, con un repositorio en memoria.
 - Se conservan los issues #1, #9 y #10 y el PR #11. El PR #11 y el [PR #5](https://github.com/jordin-garcia/proyecto-prueba/pull/5) tocan los dos `src/App.tsx`: chocarán cuando se fusione uno.
-- `actualizar-claude-code.yml` no había corrido a las 19:14 UTC, casi 13 horas después de su primera hora programada. No hay PR ni issues abiertos en `software-factory`.
+- `actualizar-claude-code.yml` no había corrido a las 19:14 UTC, casi 13 horas después de su primera hora programada. No hay PR ni issues abiertos en `software-factory`. Corrió a las 19:30 UTC, unas 13 horas tarde ([run](https://github.com/jordin-garcia/software-factory/actions/runs/46495876008)): 2.1.332 seguía siendo la última y no abrió nada. Los `schedule` de GitHub llegan tarde.
+
+## Revisores (Tarea 15, 2026-12-01)
+
+**Experimento (2026-11-30).** Rama temporal `experimento/revisor`, runner `ubuntu-24.04`, Claude Code 2.1.332, `haiku` y los argumentos de `construirArgsClaude`. Un solo run, que solo imprimió nombres, booleanos y códigos. La rama y su run están borrados.
+
+| Pregunta | Resultado |
+|---|---|
+| ¿Qué instrucciones del proyecto carga? | **Ninguna** con los argumentos de producción: ni `CLAUDE.md`, ni `CLAUDE.local.md`, ni `.claude/` (reglas, skills, agentes, estilos, hooks), ni los de subcarpetas, ni el de la carpeta de arriba. Un control con `user,project,local` sí cargó 12 de los 17 canarios. `AGENTS.md` no lo cargó ninguno |
+| ¿Read, Grep y Glob salen del proyecto? | **No**: ni por ruta, ni por enlaces simbólicos a archivos o carpetas, ni a `/proc` |
+| ¿`--json-schema` admite `if`/`then`/`else`? | **Sí**, y el modelo corrige la salida. Con el esquema plano pasaron `cambios` sin hallazgos y `aprobado` con uno alto |
+| `git diff --no-index` hacia fuera | Denegado por los permisos |
+| `git diff --output` y `git log --output` | **Escriben dentro del proyecto**. Fuera (`/tmp`, la carpeta de arriba, `$HOME`) fallan |
+| `--output` sobre `CLAUDE.md`, `.git/config`, hooks o `.git/info`; `--ext-diff`; `--textconv` | **Sin medir en producción**: `haiku` no ejecutó ningún comando de esa tanda |
+| Redirección, `;`, tubería, `$(…)`, variable delante y `git -c` | Denegados por los permisos. Medido solo en la variante con `denyWrite`/`denyRead` |
+| ¿Cierra `denyWrite`/`denyRead`? | **La prueba no vale**: en esa variante `git diff` no devolvió el diff, y sin eso sus «no escribió» no demuestran nada |
+
+**Decisiones y precisiones al plan:**
+
+- **El revisor no tiene git** (decisión de la persona operadora, 2026-11-30; el plan decía `Read`, `git diff` y `git log`). Solo tiene Read, Glob y Grep. `preparar-revision.ts` le deja `cambios.diff` e `historial.txt` desde la base común, `rama/`, `main/` y `omitidos.txt`. Así no depende de lo que quedó sin medir.
+- **Instrucciones.** El rol sale de la factory y las reglas del proyecto, de `main/`. A `rama/` no llega lo que podría pasar por instrucciones (`AGENTS.md`, `CLAUDE.md`, `.claude/`, `.mcp.json`) ni lo que esconde archivos a las búsquedas (archivos de ignorar y carpetas de control de versiones). Sus cambios se ven en el diff. Git trabaja sin atributos, filtros, hooks, enlaces, submódulos ni configuración de la rama, y unos tests lo fijan. Un nombre que no es UTF-8 no se revisa.
+- **Qué lee.** La tarea, los comentarios con el filtro de `reunirTarea` y, si viene de una especificación, ella y el plan. Si no se pueden leer, si el plan ya no es el vigente o si el marcador de una tarea de la factory no se entiende, la tarea se bloquea antes de gastar cupo. Una tarea escrita por una persona se revisa sin ellos, y el comentario lo dice.
+- **No lee el cuerpo del PR.** Lo escribió quien se revisa. Consecuencia: si el implementador explica allí por qué no está de acuerdo con un hallazgo, el revisor no lo ve, y las rondas pueden acabar en bloqueo.
+- **Literal.** La revisión va en bloques de código y, como en la Tarea 14, solo se toca `<!--`. Al implementador le llega sin el marcador y como se escribió. La última no se puede quitar del prompt: si no cabe junto a la tarea, se bloquea sin contar ronda. Nada se recorta.
+- **Veredicto.** `aprobado` con un hallazgo alto es una contradicción y no vale. Sin un veredicto que valga no se aprueba ni cuenta ronda: cupo agotado o cancelación llevan a `factory:en-pausa`, y lo demás, a `factory:bloqueada`.
+- **Un veredicto, un commit.** Pedir una revisión pone `factory/revisor` en `pending` antes de nada, para que ningún fallo posterior deje a la vista un `success` de otra. Por eso la guardia pide `statuses: write`. Antes de comentar, de publicar el estado y de la transición se comprueba que el issue sigue en `factory:en-revision`, que nadie con escritura volvió a poner la etiqueta y que el PR sigue abierto, hacia `main` y con ese commit. Si no, se bloquea con qué hacer, o no se toca nada si lo decidió una persona.
+- **Rondas.** Se cuentan los comentarios de la aplicación con un marcador hacia `factory:cambios-pedidos` y `origen=revisor`, uno como mucho por comentario. Desbloquear **no reinicia la cuenta**: cada desbloqueo da un intento más, y el motivo lo dice.
+- **`pasarA`** admite `origen`, y por defecto sigue siendo `sistema`. `conResumen` admite datos propios.
+- **Permisos de la publicación:** `contents: read`, `issues`, `pull-requests` y `statuses` en escritura. Bastan, pero **no está demostrado que sean los mínimos**: la documentación no dice si para comentar en un PR basta con uno de los dos, y mi token no recibe la cabecera que lo declara.
+- **Revisor externo.** El hueco está vacío. `copilot.ts` sigue aplazado. `revisar-externo`, `preparar-revision.ts` y la llegada de sus comentarios al agente no se han ejecutado nunca con un revisor de verdad.
+
+**Pendiente para la Tarea 16:** la puerta no puede fiarse solo de `factory/revisor`. Con la factory apagada o fuera de horario, devolver a `factory:en-revision` un commit aprobado no retira su `success`, y lo mismo pasa si el proceso muere entre publicarlo y la transición. Con aprobación delegada debería exigir además que la tarea esté en `factory:esperando-aprobacion`.
+
+**Pendiente para la Tarea 17:** un issue abierto por la aplicación sin marcador de tarea no se puede revisar. Si el verificador abre uno y alguien lo manda al implementador, se bloqueará al revisar.
+
+**Pendiente para la Tarea 18:**
+
+- Si se vuelve a poner la etiqueta con la factory apagada, o la guardia nueva muere antes de decidir, la revisión en marcha se descarta y la tarea queda en `factory:en-revision`.
+- Dos publicaciones del mismo issue a la vez pueden dejar dos estados o tapar un `success` recién puesto. La cola de los agentes lo hace improbable. A `revisar-publicar` no se le puso una cola por issue porque, al llegar un tercer trabajo, GitHub cancelaría el que espera.
+- Si se cancela el run antes de que el agente empiece, queda `factory:bloqueada` y no en pausa.
+- Un reloj del runner atrasado más de lo que tarda la guardia en arrancar descartaría la revisión en silencio.
+
+**Tests, mutaciones y revisión.** 1851 tests, en Windows y en el CI (Linux). Mi primer arnés de mutaciones daba 154 de 154 muertas y **era falso**: vitest no llegaba a arrancar. Con controles que tienen que pasar, de 204 mutaciones sobreviven dos: `core.symlinks`, equivalente en Windows y sin mutar en Linux, y la fuente de atributos del `diff`, redundante con esta disposición. Por el camino salieron varios tests vacíos, ya corregidos. Dos pasadas de revisión con contexto nuevo: la primera encontró seis fallos medios que ni los tests ni las mutaciones veían, y la segunda, uno. Los arreglos de la segunda tienen tests y mutaciones, pero no una tercera pasada.
+
+**Verificación manual en `proyecto-prueba` (2026-12-01, despachador `d7f9006`, `opus`):**
+
+- El despachador se actualizó con el [PR #12](https://github.com/jordin-garcia/proyecto-prueba/pull/12). `enforce_admins` se desactivó dos veces: la primera ventana se cerró sola a los 10 minutos sin fusión, y la segunda duró 31 segundos. La API confirma que está activo.
+- **Sin especificación:** la [#4](https://github.com/jordin-garcia/proyecto-prueba/issues/4) ([PR #5](https://github.com/jordin-garcia/proyecto-prueba/pull/5), [run](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/46543446474)). Aprobada con un hallazgo bajo. 11 turnos, 15 s, 0,14 USD estimados.
+- **Con especificación y plan:** la [#9](https://github.com/jordin-garcia/proyecto-prueba/issues/9) ([PR #11](https://github.com/jordin-garcia/proyecto-prueba/pull/11), [run](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/46546836940)). Aprobada sin hallazgos. 10 turnos, 15 s, 0,13 USD estimados.
+- En las dos: `pending`, comentario, `factory/revisor` en `success` sobre la cabeza del PR y transición con `origen=revisor`, en ese orden, y la tarea en `factory:esperando-aprobacion`. La entrada del revisor está en `factory-datos`, con sus datos. Ningún permiso denegado. El registro del flujo no contiene lo que busqué del texto del agente ni secretos.
+- Los cuatro eventos `status` acabaron con todos los trabajos saltados. `factory:esperando-aprobacion` solo corrió la guardia, y `revisar-externo` no corrió.
+- Cupo antes de cada rol: 12 % y 15 % de la ventana de 5 h, 27 % y 28 % de la semanal. El uso interactivo de la cuenta lo contamina.
+- Los PR #5 y #11 siguen abiertos, con la fusión automática activada y sin poder fusionarse: les faltan `factory/clasificador` y `factory/aprobacion`. Además están detrás de `main` y chocarán entre sí. Se conservan.
+- **No se probó en vivo**, porque las dos se aprobaron a la primera: pedir cambios, que arranque el implementador y lea la revisión, contar rondas, el bloqueo por `maxRondas`, un veredicto que no vale, la pausa por cupo, la cancelación, la rama que cambia a mitad, el relanzamiento ni los bloqueos al reunir la tarea. Lo cubren los tests. Tampoco se sabe si el revisor detecta un fallo de verdad: solo ha visto dos PR que aprobó.
 
 ## Restos de los experimentos
 
