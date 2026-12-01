@@ -5,8 +5,8 @@ import { comentarioTransicion } from '../scripts/lib/estados.js';
 import type { CheckRun, EstadoCommit, PrAbierto, Revision } from '../scripts/lib/github.js';
 import { CHECKS_OBLIGATORIOS, ID_APP_GITHUB_ACTIONS } from '../scripts/lib/proyecto.js';
 import {
-  type EntradaPuerta, type RevisionHumana, comentariosDeVuelta, diffCompleto, elegirPr, esActualizacion, estadosDeChecks, evaluarPuerta, hayAprobacion, hayPeticionNueva, ramaAtendida,
-  resumenClasificador, revisionesHumanas, sinLasDeOtraBase, soloTocaFactoryYml, tituloAprobacion, tituloPrevio, veredictoDe, vueltasPosibles,
+  type EntradaPuerta, type RevisionHumana, comentariosDeVuelta, diffCompleto, elegirPr, esActualizacion, estadosDeChecks, evaluarPuerta, fechasDeVuelta, hayAprobacion, hayPeticionNueva, ramaAtendida,
+  resumenClasificador, revisionesHumanas, sinLasDeOtraBase, soloTocaFactoryYml, soloVistas, tituloAprobacion, tituloPrevio, veredictoDe, vueltasPosibles,
 } from '../scripts/lib/puerta.js';
 
 /** Da la vuelta al texto que le sigue, y no se ve. */
@@ -167,7 +167,7 @@ describe('evaluarPuerta, las revisiones', () => {
 });
 
 describe('revisionesHumanas', () => {
-  const una = (estado: string): Revision => ({ autor: 'ana', estado, sha: SHA, fecha: dia(1) });
+  const una = (estado: string): Revision => ({ id: 1, autor: 'ana', estado, sha: SHA, fecha: dia(1) });
   test.each(['APPROVED', 'CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED'])('%s se queda igual', e => expect(revisionesHumanas([una(e)])).toEqual([una(e)]));
   test('la que aún no se envió se ignora', () => expect(revisionesHumanas([una('PENDING')])).toEqual([]));
   // Lo que no se conoce no aprueba, y retira lo anterior.
@@ -404,6 +404,13 @@ describe('vueltasPosibles', () => {
   const delRevisor = (fecha: string) => t(fecha, { de: 'factory:en-revision', origen: 'revisor' });
   // Es la salida natural si la tarea no esperaba aprobación, y no deja ningún comentario de la aplicación.
   test('cuenta si la etiqueta la puso una persona', () => expect(vueltasPosibles([], [puesta(dia(2))], APP)).toEqual([dia(2)]));
+  test('cuenta también un comentario de vuelta si falta su etiqueta', () => {
+    expect(vueltasPosibles([t(dia(3))], [], APP)).toEqual([dia(3)]);
+    expect(vueltasPosibles([t(dia(3))], [puesta(dia(4), APP)], APP)).toEqual([dia(3), dia(4)]);
+    expect(vueltasPosibles([t(dia(3))], [puesta(dia(2))], APP)).toEqual([dia(3), dia(2)]);
+  });
+  // Lo que se pidió entre la etiqueta y el comentario no lo leyó nadie: tiene que poder volver.
+  test('con su etiqueta, cuenta la de la etiqueta y no la suya', () => expect(vueltasPosibles([t(dia(3))], [puesta(dia(2), APP)], APP)).toEqual([dia(2)]));
   // El proceso pudo morir entre la etiqueta y el comentario: el implementador arrancó igual.
   test('cuenta si la puso la aplicación y no se sabe por qué', () => expect(vueltasPosibles([], [puesta(dia(2), APP)], APP)).toEqual([dia(2)]));
   test('no cuenta si la puso la aplicación por el revisor', () => {
@@ -508,6 +515,82 @@ describe('una petición de un commit anterior', () => {
     expect(con({ revisiones: [rev('ana', 'CHANGES_REQUESTED', SHA, dia(2)), rev('eva', 'APPROVED', SHA, dia(3))], vueltas: [dia(4)] })).toMatchObject({ conclusion: 'pending', cambiosPedidosPor: 'ana' }));
   test('se nombra a quien pidió lo último', () =>
     expect(con({ revisiones: [vieja, rev('eva', 'CHANGES_REQUESTED', SHA, dia(1))] }).cambiosPedidosPor).toBe('ana'));
+});
+
+// GitHub cambia el commit de una aprobación ya enviada al subir otro: comprobado en proyecto-prueba el 2026-12-01.
+describe('soloVistas', () => {
+  const subida = { sha: SHA, fecha: dia(2) };
+  const ap = (fecha: string, sha = SHA) => ({ ...rev('ana', 'APPROVED', sha, fecha), id: 1 });
+  const fechas = (creada: string, cambiada: string) => ({ 1: { creada, cambiada } });
+  const vale = (r: RevisionHumana & { id: number }, f: Record<number, { creada: string; cambiada: string }>, s: { sha: string; fecha: string } | null = subida) =>
+    soloVistas([r], f, SHA, s).revisiones[0].sha === SHA;
+
+  test('enviada después de subir la cabeza y sin tocar desde entonces: vale', () => expect(vale(ap(dia(3)), fechas(dia(3), dia(3)))).toBe(true));
+  test('empezada y enviada después, también', () => expect(vale(ap(dia(4)), fechas(dia(3), dia(4)))).toBe(true));
+  // Si GitHub moviera la aprobación en el mismo segundo en que se envía, las fechas no lo dirían: hace falta un margen.
+  test.each([['2026-01-02T00:00:01Z', false], ['2026-01-02T00:00:59Z', false], ['2026-01-02T00:01:00Z', false], ['2026-01-02T00:01:01Z', true]])('enviada a las %s: %s', (f, esperado) =>
+    expect(vale(ap(f), fechas(f, f))).toBe(esperado));
+  test('empezada dentro del margen y enviada fuera, no vale', () => expect(vale(ap(dia(3)), fechas('2026-01-02T00:00:30Z', dia(3)))).toBe(false));
+  test('empezada o enviada justo en el margen, no vale', () => {
+    expect(vale(ap(dia(3)), fechas('2026-01-02T00:01:00Z', dia(3)))).toBe(false);
+    expect(vale(ap('2026-01-02T00:01:00Z'), fechas(dia(3), '2026-01-02T00:01:00Z'))).toBe(false);
+  });
+  test.each([
+    ['enviada antes de subir la cabeza', ap(dia(1)), fechas(dia(1), dia(1))], ['la que reancló GitHub: enviada antes y cambiada después', ap(dia(1)), fechas(dia(1), dia(2))],
+    ['en el mismo segundo', ap(dia(2)), fechas(dia(2), dia(2))], ['enviada antes aunque conste empezada después', ap(dia(1)), fechas(dia(3), dia(1))],
+    ['enviada en el mismo segundo aunque conste empezada después', ap(dia(2)), fechas(dia(3), dia(2))], ['empezada antes y enviada después', ap(dia(3)), fechas(dia(1), dia(3))], ['empezada en el mismo segundo', ap(dia(3)), fechas(dia(2), dia(3))],
+    ['tocada después de enviarla', ap(dia(3)), fechas(dia(3), dia(4))], ['tocada un segundo después', ap(dia(3)), fechas(dia(3), '2026-01-03T00:00:01Z')], ['sin sus fechas', ap(dia(3)), {}],
+    ['con la fecha de empezarla ilegible', ap(dia(3)), fechas('', dia(3))], ['con la de cambiarla ilegible', ap(dia(3)), fechas(dia(3), '')], ['con todas ilegibles', ap(''), fechas('', '')],
+  ])('%s: no vale', (_, r, f) => expect(vale(r, f)).toBe(false));
+  test.each([
+    ['no se sabe cuándo se subió', null], ['lo último que consta es otro commit', { sha: 'otro', fecha: dia(1) }], ['se borró la rama', { sha: '0'.repeat(40), fecha: dia(1) }],
+    ['la fecha no se entiende', { sha: SHA, fecha: 'ayer' }], ['no hay fecha', { sha: SHA, fecha: '' }],
+  ])('si %s, no vale ninguna', (_, s) => expect(vale(ap(dia(3)), fechas(dia(3), dia(3)), s)).toBe(false));
+  test('una fecha escrita de otra forma es la misma', () => expect(vale(ap('2026-01-03T00:00:00Z'), fechas('2026-01-03T00:00:00.000Z', '2026-01-03T01:00:00+01:00'))).toBe(true));
+
+  test('la de otro commit se queda en el suyo', () => expect(soloVistas([ap(dia(1), 'viejo')], {}, SHA, subida).revisiones[0].sha).toBe('viejo'));
+  // Frenar de más es lo prudente: si no se sabe de qué commit es, se queda en el que dice GitHub.
+  test.each(['CHANGES_REQUESTED', 'DISMISSED', 'COMMENTED'] as const)('%s se queda como está', estado => {
+    const r = { ...ap(dia(1)), estado };
+    for (const s of [subida, null]) expect(soloVistas([r], {}, SHA, s).revisiones).toEqual([r]);
+  });
+  test('dice de quién dejó alguna fuera', () => {
+    expect(soloVistas([ap(dia(1))], fechas(dia(1), dia(1)), SHA, subida).fuera).toEqual(['ana']);
+    expect(soloVistas([ap(dia(3)), ap(dia(1), 'viejo')], fechas(dia(3), dia(3)), SHA, subida).fuera).toEqual([]);
+  });
+  test('cada una, con sus fechas', () => {
+    const eva = { ...rev('eva', 'APPROVED', SHA, dia(4)), id: 2 };
+    const f = { 1: { creada: dia(3), cambiada: dia(5) }, 2: { creada: dia(4), cambiada: dia(4) } };
+    expect(soloVistas([ap(dia(3)), eva], f, SHA, subida)).toEqual({ revisiones: [{ ...ap(dia(3)), sha: '' }, eva], fuera: ['ana'] });
+    expect(soloVistas([eva, ap(dia(3))], f, SHA, subida)).toEqual({ revisiones: [eva, { ...ap(dia(3)), sha: '' }], fuera: ['ana'] });
+  });
+  test('la que no vale tapa una anterior que sí valía', () => {
+    const { revisiones } = soloVistas([{ ...ap(dia(3)), id: 1 }, { ...ap(dia(4)), id: 2 }], { 1: { creada: dia(3), cambiada: dia(3) }, 2: { creada: dia(4), cambiada: dia(5) } }, SHA, subida);
+    expect(evaluarPuerta({ ...base, revisiones }).conclusion).toBe('pending');
+  });
+  test('una petición sobre la cabeza no la retira una aprobación que no vale', () => {
+    const { revisiones } = soloVistas([{ ...rev('ana', 'CHANGES_REQUESTED', SHA, dia(3)), id: 2 }, ap(dia(4))], fechas(dia(1), dia(4)), SHA, subida);
+    expect(evaluarPuerta({ ...base, revisiones })).toMatchObject({ conclusion: 'pending', cambiosPedidosPor: 'ana' });
+  });
+  // Volver a un commit que una persona rechazó, o no saber cuándo se subió, no puede quitar su petición de en medio.
+  test.each([[null], [{ sha: SHA, fecha: dia(9) }], [{ sha: 'otro', fecha: dia(1) }]])('con la petición ya atendida y la subida en %j, la delegada sigue frenada', s => {
+    const { revisiones } = soloVistas([{ ...rev('ana', 'CHANGES_REQUESTED', SHA, dia(3)), id: 1 }], {}, SHA, s);
+    expect(evaluarPuerta({ ...base, delegada: true, revisiones, vueltas: [dia(4)] })).toMatchObject({ conclusion: 'pending', cambiosPedidosPor: 'ana' });
+  });
+});
+
+describe('fechasDeVuelta', () => {
+  const APP = 'factory-app[bot]';
+  const vuelta = (fecha: string) => ({ autor: APP, fecha, cuerpo: comentarioTransicion({ de: ESPERANDO, a: 'factory:cambios-pedidos', origen: 'persona', motivo: '' }) });
+  const puesta = (fecha: string, actor = APP) => ({ fecha, actor });
+  // El implementador arranca con la etiqueta, y el comentario puede tardar: lo que se pidió entre los dos no lo leyó nadie.
+  test('cuenta desde que se puso la etiqueta, no desde el comentario', () => expect(fechasDeVuelta([vuelta(dia(3))], [puesta(dia(2))], APP)).toEqual([dia(2)]));
+  test('la etiqueta es la última antes del comentario', () => expect(fechasDeVuelta([vuelta(dia(4))], [puesta(dia(5)), puesta(dia(3)), puesta(dia(1))], APP)).toEqual([dia(3)]));
+  test('en el mismo segundo', () => expect(fechasDeVuelta([vuelta(dia(3))], [puesta(dia(3))], APP)).toEqual([dia(3)]));
+  test('sin su etiqueta no demuestra nada', () => expect(fechasDeVuelta([vuelta(dia(3))], [], APP)).toEqual([]));
+  test('ni con una posterior, ni con la de una persona', () => expect(fechasDeVuelta([vuelta(dia(3))], [puesta(dia(4)), puesta(dia(2), 'ana')], APP)).toEqual([]));
+  test('ni una etiqueta sin comentario', () => expect(fechasDeVuelta([], [puesta(dia(2))], APP)).toEqual([]));
+  test('cada comentario, con la suya', () => expect(fechasDeVuelta([vuelta(dia(5)), vuelta(dia(2))], [puesta(dia(1)), puesta(dia(4))], APP)).toEqual([dia(1), dia(4)]));
 });
 
 describe('sinLasDeOtraBase', () => {

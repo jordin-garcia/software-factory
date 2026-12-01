@@ -597,7 +597,8 @@ jobs:
           FACTORY_APP_ID: ${{ inputs.app_id }}
           FACTORY_APROBACION_DELEGADA: ${{ inputs.aprobacion_delegada }}
           SHA: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.event.sha }}
-        run: npx tsx scripts/cli/puerta.ts --sha "$SHA" --resumen "$RUNNER_TEMP/resumen.json"
+          ANTERIOR: ${{ github.event.action == 'synchronize' && github.event.before || '' }}
+        run: npx tsx scripts/cli/puerta.ts --sha "$SHA" --anterior "$ANTERIOR" --resumen "$RUNNER_TEMP/resumen.json"
       - if: steps.puerta.outputs.registrar == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

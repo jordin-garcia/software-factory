@@ -409,7 +409,7 @@ describe('puerta', { timeout: 90_000 }, () => {
       estados: [{ sha: SHA, contexto: 'factory/revisor', estado: 'success', descripcion: '' }], ...p.estado,
     }));
     const r = spawnSync(process.execPath, [
-      '--import', 'tsx', '--import', pathToFileURL('tests/fixtures/github-falso.mjs').href, 'scripts/cli/puerta.ts', '--sha', p.sha ?? SHA, '--resumen', resumen, ...(p.args ?? []),
+      '--import', 'tsx', '--import', pathToFileURL('tests/fixtures/github-falso.mjs').href, 'scripts/cli/puerta.ts', '--sha', p.sha ?? SHA, '--anterior', '', '--resumen', resumen, ...(p.args ?? []),
     ], {
       encoding: 'utf8', timeout: 60_000,
       env: {
@@ -509,16 +509,16 @@ describe('puerta', { timeout: 90_000 }, () => {
   // Todo lo que escribe son checks y, si piden cambios, la tarea.
   test('no escribe nada más', () => {
     const escrituras = (r: ReturnType<typeof puerta>) => r.peticiones.filter(p => !p.startsWith('GET '));
-    expect(escrituras(puerta({ estado: { revisiones: [aprueba] } }))).toEqual(Array(2).fill('POST /repos/a/b/check-runs'));
+    expect(escrituras(puerta({ estado: { revisiones: [aprueba] } }))).toEqual(['POST /graphql', 'POST /repos/a/b/check-runs', 'POST /graphql', 'POST /repos/a/b/check-runs']);
     expect(escrituras(puerta({ estado: { revisiones: [pide] } }))).toEqual([
-      'POST /repos/a/b/check-runs', 'POST /repos/a/b/check-runs', 'PUT /repos/a/b/issues/7/labels', 'POST /repos/a/b/issues/7/comments',
+      'POST /graphql', 'POST /repos/a/b/check-runs', 'POST /repos/a/b/check-runs', 'POST /graphql', 'PUT /repos/a/b/issues/7/labels', 'POST /repos/a/b/issues/7/comments',
     ]);
   });
 
   test.each([
     ['listar los PR', { 'GET /repos/a/b/pulls': 9 }], ['leer el PR', { 'GET /repos/a/b/pulls/12': 9 }], ['leer las revisiones', { 'GET /repos/a/b/pulls/12/reviews': 9 }],
     ['leer los archivos', { 'GET /repos/a/b/pulls/12/files': 9 }], ['leer la configuración', { 'GET /repos/a/b/contents/.factory%2Fconfig.json': 9 }],
-    ['leer el issue', { 'GET /repos/a/b/issues/7': 9 }], ['publicar el primer check', { 'POST /repos/a/b/check-runs': 1 }],
+    ['leer las fechas de las revisiones', { 'POST /graphql': 9 }], ['leer el issue', { 'GET /repos/a/b/issues/7': 9 }], ['leer cuándo se subió la cabeza', { 'GET /repos/a/b/activity': 9 }], ['publicar el primer check', { 'POST /repos/a/b/check-runs': 1 }],
   ] as [string, Record<string, number>][])('si falla al %s, termina mal y no queda ningún success', (_, fallar) => {
     const r = puerta({ estado: { revisiones: [aprueba], fallar } });
     expect(r).toMatchObject({ codigo: 1, success: false, resumen: null, aprobacion: { status: 'in_progress', conclusion: null } });
@@ -530,6 +530,28 @@ describe('puerta', { timeout: 90_000 }, () => {
     expect(r).toMatchObject({ codigo: 1, success: false, etiquetas: [ESPERANDO], resumen: null, aprobacion: { status: 'in_progress' } });
     expect(r.salida).toContain('prohibido');
   });
+
+  test('una que cambió después de enviarse no pasa', () =>
+    expect(puerta({ estado: { revisiones: [{ ...aprueba, cambiada: '2026-01-01T00:00:01Z' }] } })).toMatchObject({ codigo: 0, success: false, aprobacion: { status: 'in_progress' } }));
+
+  test('si el commit anterior ya se fusionó, no lo toca', () => {
+    const previo = { ...verde('factory/aprobacion', 500), head_sha: OTRO, app: { id: 99 } };
+    const r = puerta({ args: ['--anterior', OTRO], estado: { checks: [...CI.map(verde), previo], fusionado: OTRO } });
+    expect(r.publicados.map(c => c.head_sha)).toEqual([SHA, SHA]);
+  });
+
+  test('tapa el success del commit anterior de la rama', () => {
+    const previo = { ...verde('factory/aprobacion', 500), head_sha: OTRO, app: { id: 99 } };
+    const r = puerta({ args: ['--anterior', OTRO], estado: { checks: [...CI.map(verde), previo] } });
+    expect(r.codigo).toBe(0);
+    expect(r.publicados.map(c => [c.name, c.head_sha, c.status])).toEqual([
+      ['factory/aprobacion', OTRO, 'in_progress'], ['factory/aprobacion', SHA, 'in_progress'], ['factory/clasificador', SHA, 'completed'],
+    ]);
+  });
+
+  // GitHub le cambia el commit a una aprobación ya enviada cuando se sube otro.
+  test('una aprobación anterior a la subida de la cabeza no pasa, aunque diga ser de ella', () =>
+    expect(puerta({ estado: { revisiones: [aprueba], subida: '2026-01-01T00:00:01Z' } })).toMatchObject({ codigo: 0, success: false, aprobacion: { status: 'in_progress' } }));
 
   test('una aprobación anterior a un cambio de base no pasa', () =>
     expect(puerta({ estado: { revisiones: [aprueba], cambiosBase: ['2026-01-01T00:00:01Z'] } })).toMatchObject({ codigo: 0, success: false, aprobacion: { status: 'in_progress' } }));

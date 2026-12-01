@@ -602,7 +602,7 @@ describe('puerta', () => {
     expect(clones.map(s => s.with)).toEqual([{
       repository: 'jordin-garcia/software-factory', ref: '${{ inputs.version_factory }}', path: '.factory-src', 'persist-credentials': false,
     }]);
-    expect(t.steps.flatMap(s => s.run ?? [])).toEqual(['npm ci', 'npx tsx scripts/cli/puerta.ts --sha "$SHA" --resumen "$RUNNER_TEMP/resumen.json"']);
+    expect(t.steps.flatMap(s => s.run ?? [])).toEqual(['npm ci', 'npx tsx scripts/cli/puerta.ts --sha "$SHA" --anterior "$ANTERIOR" --resumen "$RUNNER_TEMP/resumen.json"']);
     for (const s of t.steps.filter(x => x.run)) expect(s['working-directory']).toBe('.factory-src');
     expect(t.steps.flatMap(s => s.uses?.split('@')[0] ?? [])).toEqual([
       'actions/checkout', 'actions/setup-node', 'actions/create-github-app-token', 'actions/upload-artifact',
@@ -636,6 +636,7 @@ describe('puerta', () => {
       GH_TOKEN: '${{ steps.token.outputs.token }}', FACTORY_APP_LOGIN: '${{ inputs.app_login }}', FACTORY_APP_ID: '${{ inputs.app_id }}',
       FACTORY_APROBACION_DELEGADA: '${{ inputs.aprobacion_delegada }}',
       SHA: '${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.event.sha }}',
+      ANTERIOR: "${{ github.event.action == 'synchronize' && github.event.before || '' }}",
     }]);
     expect(pasos[0].run).toContain('puerta.ts');
     expect(pasos[0].id).toBe('puerta');

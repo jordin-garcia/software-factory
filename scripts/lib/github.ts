@@ -3,7 +3,7 @@ import type { ArchivoCambiado } from './clasificador.js';
 import type { Comentario, Permiso } from './tipos.js';
 
 export interface Issue { numero: number; nodoId: string; titulo: string; cuerpo: string; autor: string; etiquetas: string[]; abierto: boolean; esPr: boolean }
-export interface Revision { autor: string; estado: string; sha: string; fecha: string }
+export interface Revision { id: number; autor: string; estado: string; sha: string; fecha: string }
 /** Un PR abierto. `repo` es el de su rama, como `dueño/nombre`: vacío si era de un fork que ya no existe. */
 export interface PrAbierto { numero: number; rama: string; repo: string; sha: string; base: string; autor: string }
 /** Un check run. `app` es el id de la aplicación que lo publicó, y `suite`, el grupo al que pertenece. */
@@ -19,6 +19,10 @@ export interface ClienteGitHub {
   leerComentarios(numero: number): Promise<Comentario[]>;
   leerArchivosPr(numero: number): Promise<ArchivoCambiado[]>;
   leerRevisiones(numero: number): Promise<Revision[]>;
+  /** Cuándo se empezó cada revisión de un PR y cuándo cambió por última vez, por su id. */
+  leerFechasRevisiones(numero: number): Promise<Record<number, { creada: string; cambiada: string }>>;
+  /** Lo último que se subió a una rama de este repositorio, y cuándo, o null si no consta. Lo anota GitHub: no son las fechas del commit. */
+  leerUltimaSubida(rama: string): Promise<{ sha: string; fecha: string } | null>;
   /** Cuándo cambió la base de un PR, cada vez. */
   leerCambiosBase(numero: number): Promise<string[]>;
   leerPermiso(usuario: string): Promise<Permiso>;
@@ -162,7 +166,28 @@ export function crearCliente(token: string, repositorio: string): ClienteGitHub 
     },
     async leerRevisiones(numero) {
       const datos = await gh.paginate(gh.rest.pulls.listReviews, { ...base, pull_number: numero, per_page: 100 });
-      return datos.map(r => ({ autor: r.user?.login ?? '', estado: r.state, sha: r.commit_id ?? '', fecha: r.submitted_at ?? '' }));
+      return datos.map(r => ({ id: r.id, autor: r.user?.login ?? '', estado: r.state, sha: r.commit_id ?? '', fecha: r.submitted_at ?? '' }));
+    },
+    async leerFechasRevisiones(numero) {
+      // REST no da estas fechas.
+      const consulta = `query($owner: String!, $repo: String!, $pr: Int!, $desde: String) { repository(owner: $owner, name: $repo) {
+        pullRequest(number: $pr) { reviews(first: 100, after: $desde) {
+          nodes { fullDatabaseId createdAt updatedAt } pageInfo { hasNextPage endCursor } } } } }`;
+      type Pagina = { repository: { pullRequest: { reviews: {
+        nodes: { fullDatabaseId: string; createdAt: string; updatedAt: string }[]; pageInfo: { hasNextPage: boolean; endCursor: string | null };
+      } } } };
+      const fechas: Record<number, { creada: string; cambiada: string }> = {};
+      for (let desde: string | null = null; ;) {
+        const r: Pagina = await gh.graphql<Pagina>(consulta, { owner, repo, pr: numero, desde });
+        const { nodes, pageInfo } = r.repository.pullRequest.reviews;
+        for (const n of nodes) fechas[Number(n.fullDatabaseId)] = { creada: n.createdAt, cambiada: n.updatedAt };
+        if (!pageInfo.hasNextPage) return fechas;
+        desde = pageInfo.endCursor;
+      }
+    },
+    async leerUltimaSubida(rama) {
+      const { data } = await gh.rest.repos.listActivities({ ...base, ref: `refs/heads/${rama}`, direction: 'desc', per_page: 1 });
+      return data[0] ? { sha: data[0].after, fecha: data[0].timestamp } : null;
     },
     async leerCambiosBase(numero) {
       return cambiosDeBase(await gh.paginate(gh.rest.issues.listEvents, { ...base, issue_number: numero, per_page: 100 }));

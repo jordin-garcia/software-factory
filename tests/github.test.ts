@@ -178,6 +178,41 @@ describe('crearCliente', () => {
     expect(peticiones[0].ruta).toBe('/repos/a/b/commits/abc/pulls');
   });
 
+  // REST no dice cuándo se empezó una revisión ni si cambió después de enviarse.
+  describe('leerFechasRevisiones', () => {
+    const nodo = (n: number) => ({ fullDatabaseId: String(n), createdAt: `c${n}`, updatedAt: `u${n}` });
+    const respuesta = (nodes: unknown[], hasNextPage: boolean, endCursor: string | null) => ({ data: { repository: { pullRequest: { reviews: { nodes, pageInfo: { hasNextPage, endCursor } } } } } });
+    test('las lee todas, por su id', async () => {
+      let llamada = 0;
+      const { cliente, peticiones } = con(() => (++llamada === 1 ? respuesta([nodo(6130748053)], true, 'X') : respuesta([nodo(2)], false, null)));
+      expect(await cliente.leerFechasRevisiones(12)).toEqual({ 6130748053: { creada: 'c6130748053', cambiada: 'u6130748053' }, 2: { creada: 'c2', cambiada: 'u2' } });
+      // updatedAt es lo único que delata una aprobación movida: ni un alias ni otro campo valen.
+      expect((peticiones[0].cuerpo as { query: string }).query.replace(/\s+/g, ' ')).toBe('query($owner: String!, $repo: String!, $pr: Int!, $desde: String) { '
+        + 'repository(owner: $owner, name: $repo) { pullRequest(number: $pr) { reviews(first: 100, after: $desde) { '
+        + 'nodes { fullDatabaseId createdAt updatedAt } pageInfo { hasNextPage endCursor } } } } }');
+      expect(peticiones.map(p => [p.metodo, p.ruta, (p.cuerpo as { variables: unknown }).variables])).toEqual([
+        ['POST', '/graphql', { owner: 'a', repo: 'b', pr: 12, desde: null }], ['POST', '/graphql', { owner: 'a', repo: 'b', pr: 12, desde: 'X' }],
+      ]);
+    });
+    test('solo lee', async () => {
+      const { cliente, peticiones } = con(() => respuesta([], false, null));
+      expect(await cliente.leerFechasRevisiones(12)).toEqual({});
+      expect((peticiones[0].cuerpo as { query: string }).query.trim()).toMatch(/^query/);
+    });
+  });
+
+  describe('leerUltimaSubida', () => {
+    test('es la primera que da la API, de esa rama', async () => {
+      const { cliente, peticiones } = con(() => [{ after: 'abc', timestamp: '2026-01-02T00:00:00Z' }, { after: 'viejo', timestamp: '2026-01-01T00:00:00Z' }]);
+      expect(await cliente.leerUltimaSubida('factory/tarea-7')).toEqual({ sha: 'abc', fecha: '2026-01-02T00:00:00Z' });
+      expect(peticiones).toHaveLength(1);
+      // Sin filtrar por tipo: un force-push también es una subida.
+      expect(peticiones[0]).toMatchObject({ ruta: '/repos/a/b/activity' });
+      expect(peticiones[0].consulta).toEqual({ ref: 'refs/heads/factory/tarea-7', direction: 'desc', per_page: '1' });
+    });
+    test('si no hay ninguna, null', async () => expect(await con(() => []).cliente.leerUltimaSubida('r')).toBeNull());
+  });
+
   test('leerCambiosBase los lee todos', async () => {
     const { cliente, peticiones } = con(u => [{ event: 'base_ref_changed', created_at: `f${pagina(u)}` }]);
     expect(await cliente.leerCambiosBase(12)).toEqual(['f1', 'f2', 'f3']);
@@ -195,7 +230,7 @@ describe('crearCliente', () => {
     const archivos = con(u => [{ filename: `f${pagina(u)}`, previous_filename: 'antes', additions: 1, deletions: 0 }]);
     expect(await archivos.cliente.leerArchivosPr(12)).toMatchObject([1, 2, 3].map(n => ({ ruta: `f${n}`, rutaAnterior: 'antes' })));
     expect(archivos.peticiones[0]).toMatchObject({ ruta: '/repos/a/b/pulls/12/files', consulta: { per_page: '100' } });
-    const revisiones = con(u => [{ user: { login: 'ana' }, state: 'APPROVED', commit_id: `c${pagina(u)}`, submitted_at: '2026-01-01T00:00:00Z' }]);
-    expect((await revisiones.cliente.leerRevisiones(12)).map(r => r.sha)).toEqual(['c1', 'c2', 'c3']);
+    const revisiones = con(u => [{ id: 40 + pagina(u), user: { login: 'ana' }, state: 'APPROVED', commit_id: `c${pagina(u)}`, submitted_at: '2026-01-01T00:00:00Z' }]);
+    expect((await revisiones.cliente.leerRevisiones(12)).map(r => [r.id, r.sha])).toEqual([[41, 'c1'], [42, 'c2'], [43, 'c3']]);
   });
 });

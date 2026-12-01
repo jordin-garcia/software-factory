@@ -7,8 +7,8 @@ import type { ClienteGitHub, Issue } from '../lib/github.js';
 import { CHECKS_OBLIGATORIOS, ID_APP_GITHUB_ACTIONS } from '../lib/proyecto.js';
 import {
   CAMBIOS, CHECK_APROBACION, CHECK_CLASIFICADOR, type Conclusion, type DecisionPuerta, ESPERANDO, type EntradaPuerta, type RamaAtendida,
-  RUTA_FACTORY, type TextoCheck, comentariosDeVuelta, diffCompleto, elegirPr, esActualizacion, estadosDeChecks, evaluarPuerta, hayAprobacion, hayPeticionNueva,
-  resumenClasificador, revisionesHumanas, sinLasDeOtraBase, soloTocaFactoryYml, tituloAprobacion, tituloPrevio, veredictoDe, vueltasPosibles,
+  RUTA_FACTORY, type TextoCheck, comentariosDeVuelta, diffCompleto, elegirPr, esActualizacion, estadosDeChecks, evaluarPuerta, fechasDeVuelta, hayAprobacion, hayPeticionNueva,
+  resumenClasificador, revisionesHumanas, sinLasDeOtraBase, soloTocaFactoryYml, soloVistas, tituloAprobacion, tituloPrevio, veredictoDe, vueltasPosibles,
 } from '../lib/puerta.js';
 import { leerTarea } from '../lib/tareas.js';
 import type { Riesgo } from '../lib/tipos.js';
@@ -28,6 +28,8 @@ export interface ResultadoPuerta {
 
 export interface EntradaAtender {
   sha: string; repo: string; appLogin: string; appId: number; delegada: boolean;
+  /** La cabeza anterior de la rama, si el evento es una subida. */
+  anterior?: string;
   /** Para no esperar de verdad en los tests. */
   esperar?: (ms: number) => Promise<void>;
 }
@@ -63,39 +65,60 @@ export async function atenderPuerta(gh: ClienteGitHub, p: EntradaAtender): Promi
   const leer = () => insistir(p, () => mirar(gh, p), ESPERAS_MS.slice(0, 1));
 
   /** El commit no es la cabeza de ningún PR que atender, pero si volviera a serlo su success de antes seguiría ahí. */
+  async function tapar(sha: string): Promise<void> {
+    if (!hayAprobacion(await gh.leerChecks(sha), p.appId) || await gh.estaFusionado(sha).catch(() => false)) return;
+    const tapa = texto('pending', 'No se puede aprobar', `No hay ningún PR abierto hacia main con este commit. ${REPETIR}`);
+    await gh.publicarCheck({ sha, nombre: CHECK_APROBACION, ...tapa });
+  }
+
+  /** El commit que la rama dejó atrás, salvo que ya haya vuelto a él o lo tenga otro PR: entonces lo evalúa su propia ejecución. */
+  async function taparAnterior(sha: string): Promise<void> {
+    const suyos = (await gh.listarPrAbiertos()).filter(x => x.repo.toLowerCase() === p.repo.toLowerCase());
+    if (!suyos.some(x => x.sha === sha)) await tapar(sha);
+  }
+
   async function sinPr(): Promise<ResultadoPuerta> {
-    if (hayAprobacion(await gh.leerChecks(p.sha), p.appId) && !(await gh.estaFusionado(p.sha))) {
-      await publicar(CHECK_APROBACION, texto('pending', 'No se puede aprobar', `No hay ningún PR abierto hacia main con este commit. ${REPETIR}`));
-    }
+    await tapar(p.sha);
     return { pr: null, conclusion: null, motivo: 'no hay ningún PR de la factory con ese commit', registro: null };
   }
 
-  try {
-    validarAppLogin(p.appLogin);
-    if (!Number.isSafeInteger(p.appId) || p.appId <= 0 || p.appId === ID_APP_GITHUB_ACTIONS) throw new Error('FACTORY_APP_ID no es válido');
-    let foto = await leer();
-    if (!foto) return await sinPr();
-    if (foto.aprobacion.conclusion === 'success') {
-      // El success es lo último, y después de volver a mirarlo todo: en cuanto esté, GitHub puede fusionar.
-      const antes = foto.clasificador!;
-      await publicar(CHECK_CLASIFICADOR, antes);
-      foto = await leer();
+  const { anterior } = p;
+  if (!anterior || anterior === p.sha || !/^[0-9a-f]{40}$/.test(anterior) || /^0+$/.test(anterior)) return atenderCabeza();
+  let fallo: { causa: unknown } | null = null;
+  await insistir(p, () => taparAnterior(anterior)).catch((causa: unknown) => { fallo = { causa }; });
+  // Lo de la cabeza no espera a que se arregle, pero que se vea que falló.
+  const r = await atenderCabeza();
+  if (fallo) throw (fallo as { causa: unknown }).causa;
+  return r;
+
+  async function atenderCabeza(): Promise<ResultadoPuerta> {
+    try {
+      validarAppLogin(p.appLogin);
+      if (!Number.isSafeInteger(p.appId) || p.appId <= 0 || p.appId === ID_APP_GITHUB_ACTIONS) throw new Error('FACTORY_APP_ID no es válido');
+      let foto = await leer();
       if (!foto) return await sinPr();
       if (foto.aprobacion.conclusion === 'success') {
-        if (foto.clasificador!.resumen !== antes.resumen) await publicar(CHECK_CLASIFICADOR, foto.clasificador!);
-        await publicar(CHECK_APROBACION, foto.aprobacion);
-        return resultado(foto);
+        // El success es lo último, y después de volver a mirarlo todo: en cuanto esté, GitHub puede fusionar.
+        const antes = foto.clasificador!;
+        await publicar(CHECK_CLASIFICADOR, antes);
+        foto = await leer();
+        if (!foto) return await sinPr();
+        if (foto.aprobacion.conclusion === 'success') {
+          if (foto.clasificador!.resumen !== antes.resumen) await publicar(CHECK_CLASIFICADOR, foto.clasificador!);
+          await publicar(CHECK_APROBACION, foto.aprobacion);
+          return resultado(foto);
+        }
       }
+      // Lo primero es tapar un success de antes: si no, publicar el del clasificador podría completar los que faltan.
+      await publicar(CHECK_APROBACION, foto.aprobacion);
+      if (foto.clasificador) await publicar(CHECK_CLASIFICADOR, foto.clasificador);
+      return await pedirCambios(gh, p, foto);
+    } catch (e) {
+      // Si no se sabe cómo está el PR, no puede quedar a la vista un success de antes.
+      const retirada = texto('pending', 'La puerta no pudo terminar', 'Para repetirla, relanza la ejecución que falló.');
+      await insistir(p, () => publicar(CHECK_APROBACION, retirada)).catch(() => console.log('- no se pudo retirar la aprobación'));
+      throw e;
     }
-    // Lo primero es tapar un success de antes: si no, publicar el del clasificador podría completar los que faltan.
-    await publicar(CHECK_APROBACION, foto.aprobacion);
-    if (foto.clasificador) await publicar(CHECK_CLASIFICADOR, foto.clasificador);
-    return await pedirCambios(gh, p, foto);
-  } catch (e) {
-    // Si no se sabe cómo está el PR, no puede quedar a la vista un success de antes.
-    const retirada = texto('pending', 'La puerta no pudo terminar', 'Para repetirla, relanza la ejecución que falló.');
-    await insistir(p, () => publicar(CHECK_APROBACION, retirada)).catch(() => console.log('- no se pudo retirar la aprobación'));
-    throw e;
   }
 }
 
@@ -203,7 +226,11 @@ async function evaluar(gh: ClienteGitHub, p: EntradaAtender, de: {
   const archivos = await gh.leerArchivosPr(de.pr);
   // Las revisiones, al final: son lo que puede cambiar en cualquier momento.
   const cambiosBase = await gh.leerCambiosBase(de.pr);
-  const revisiones = sinLasDeOtraBase(revisionesHumanas(await gh.leerRevisiones(de.pr)), cambiosBase);
+  const leidas = revisionesHumanas(await gh.leerRevisiones(de.pr));
+  // En este orden: si una subida movió las revisiones leídas, sus fechas y la última subida ya lo dicen.
+  const fechas = await gh.leerFechasRevisiones(de.pr);
+  const vistas = soloVistas(leidas, fechas, p.sha, await gh.leerUltimaSubida(de.nombreRama));
+  const revisiones = sinLasDeOtraBase(vistas.revisiones, cambiosBase);
   const config = entender(() => leerConfig(contenido.config));
   const lista = entender(() => leerAprobadoras(contenido.lista));
   const impedir = (motivo: string): Foto => {
@@ -235,12 +262,14 @@ async function evaluar(gh: ClienteGitHub, p: EntradaAtender, de: {
     checks: { ...estadosDeChecks(checks, CHECKS_OBLIGATORIOS, p.appId), [CHECK_CLASIFICADOR]: clasificador.conclusion },
     checksRequeridos: CHECKS_OBLIGATORIOS, veredictoRevisor: veredictoDe(estados, p.appLogin), revisiones, aprobadoras,
     delegada: p.delegada && de.rama.tipo === 'tarea', estadoTarea: de.tarea?.estado ?? null,
-    vueltas: comentariosDeVuelta(comentarios, p.appLogin).map(c => c.fecha), vueltasPosibles: vueltasPosibles(comentarios, lanzan, p.appLogin),
+    vueltas: fechasDeVuelta(comentarios, puestas, p.appLogin), vueltasPosibles: vueltasPosibles(comentarios, lanzan, p.appLogin),
   };
   const decision = evaluarPuerta(entrada);
+  const repetir = decision.conclusion === 'pending' && vistas.fuera.some(x => aprobadoras.some(l => l.toLowerCase() === x.toLowerCase()))
+    ? ' Hay una aprobación que no vale: es anterior a la última subida o del minuto siguiente, o cambió después de enviarse. Vuelve a aprobar.' : '';
   return {
     pr: de.pr, clasificador, decision, riesgo: clasificacion.riesgo,
-    aprobacion: texto(decision.conclusion, tituloAprobacion(decision), `Resultado: ${decision.motivo}.`),
+    aprobacion: texto(decision.conclusion, tituloAprobacion(decision), `Resultado: ${decision.motivo}.${repetir}`),
     tarea: de.tarea ? { ...de.tarea, peticionNueva: hayPeticionNueva(entrada) } : null,
     previo: tituloPrevio(checks, p.appId),
   };

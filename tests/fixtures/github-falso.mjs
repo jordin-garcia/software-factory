@@ -4,7 +4,7 @@
 // Para el revisor: `pr` es el PR abierto { numero, sha }, `archivos` son los de main, `puesta` es cuándo se puso la etiqueta del 7,
 // y en `estados` se guardan los estados de commit que se publican. Los comentarios del PR van en el issue con su número.
 // Para la puerta: `pr` lleva además { rama, repo, autor, archivos, total }, `revisiones` son las suyas y `checks`, los de su commit:
-// ahí se guardan los que se publican. `archivosRama` son los de su commit, y `cambiosBase`, cuándo cambió de base; `fusionado`, si su PR se fusionó. `peticiones` son todas las que se hicieron, en orden.
+// ahí se guardan los que se publican. `archivosRama` son los de su commit, y `cambiosBase`, cuándo cambió de base; `fusionado`, si su PR se fusionó; `subida`, cuándo llegó la cabeza a la rama. `peticiones` son todas las que se hicieron, en orden.
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const ruta = process.env.FALSO_ESTADO;
@@ -38,10 +38,19 @@ function responder(peticion, cuerpo, consulta) {
   }
   if (pr?.archivos && peticion === `GET /repos/a/b/pulls/${pr.numero}/files`) return json(200, pr.archivos);
   if (pr?.rama && peticion === `GET /repos/a/b/pulls/${pr.numero}/reviews`) {
-    return json(200, estado.revisiones.map(r => ({ user: { login: r.autor }, state: r.estado, commit_id: r.sha, submitted_at: r.fecha })));
+    return json(200, estado.revisiones.map((r, i) => ({ id: i + 1, user: { login: r.autor }, state: r.estado, commit_id: r.sha, submitted_at: r.fecha })));
+  }
+  // Las fechas de una revisión que nadie tocó, salvo que lleve `creada` o `cambiada`.
+  if (peticion === 'POST /graphql' && cuerpo.variables?.pr === pr?.numero) {
+    const nodes = estado.revisiones.map((r, i) => ({ fullDatabaseId: String(i + 1), createdAt: r.creada ?? r.fecha, updatedAt: r.cambiada ?? r.fecha }));
+    return json(200, { data: { repository: { pullRequest: { reviews: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } } });
+  }
+  if (peticion === 'GET /repos/a/b/activity') {
+    const suya = pr && consulta.get('ref') === `refs/heads/${pr.rama}`;
+    return json(200, suya ? [{ after: pr.sha, before: '0'.repeat(40), timestamp: estado.subida ?? '2025-12-31T00:00:00Z' }] : []);
   }
   const pulls = /^GET \/repos\/a\/b\/commits\/([0-9a-f]{40})\/pulls$/.exec(peticion);
-  if (pulls) return json(200, [{ merged_at: estado.fusionado ? '2026-01-01T00:00:00Z' : null, head: { sha: pulls[1] }, base: { ref: 'main' } }]);
+  if (pulls) return json(200, [{ merged_at: [true, pulls[1]].includes(estado.fusionado) ? '2026-01-01T00:00:00Z' : null, head: { sha: pulls[1] }, base: { ref: 'main' } }]);
   const deCommit = /^GET \/repos\/a\/b\/commits\/([0-9a-f]{40})\/(check-runs|statuses)$/.exec(peticion);
   if (deCommit && deCommit[2] === 'check-runs') return json(200, { total_count: estado.checks.length, check_runs: estado.checks.filter(c => c.head_sha === deCommit[1]) });
   if (deCommit) {

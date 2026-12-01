@@ -1,7 +1,7 @@
 // Publica factory/clasificador y factory/aprobacion en la cabeza de un PR de la factory y, si una persona pidió cambios, devuelve la tarea
 // al implementador. Lo lanza el despachador con el token de la aplicación en GH_TOKEN. No clona ni ejecuta nada del PR.
 // Escribe la salida registrar en GITHUB_OUTPUT y, si es true, el resumen que guarda la rama de datos.
-// Uso: tsx scripts/cli/puerta.ts --sha <commit> --resumen <archivo.json>
+// Uso: tsx scripts/cli/puerta.ts --sha <commit> [--anterior <commit>] --resumen <archivo.json>
 //      (configuración en FACTORY_APP_LOGIN, FACTORY_APP_ID y FACTORY_APROBACION_DELEGADA)
 import { writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
@@ -12,11 +12,11 @@ import { atenderPuerta } from './puerta-io.js';
 
 ejecutar(async () => {
   const inicio = new Date().toISOString();
-  const { values } = parseArgs({ options: { sha: { type: 'string' }, resumen: { type: 'string' } }, strict: true });
+  const { values } = parseArgs({ options: { sha: { type: 'string' }, anterior: { type: 'string', default: '' }, resumen: { type: 'string' } }, strict: true });
   if (!values.sha || !values.resumen) throw new Error('Faltan argumentos');
   const proyecto = requerida('GITHUB_REPOSITORY');
   const r = await atenderPuerta(crearCliente(requerida('GH_TOKEN'), proyecto), {
-    sha: values.sha, repo: proyecto,
+    sha: values.sha, anterior: values.anterior, repo: proyecto,
     // Si faltan o no valen, atenderPuerta retira lo que hubiera antes de fallar.
     appLogin: process.env.FACTORY_APP_LOGIN ?? '', appId: Number(process.env.FACTORY_APP_ID ?? ''),
     // Con cualquier otro valor está desactivada.

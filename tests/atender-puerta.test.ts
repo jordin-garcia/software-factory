@@ -18,13 +18,13 @@ const CONFIG = '.factory/config.json';
 const APROBADORAS = '.factory/aprobadoras.txt';
 const DESPACHADOR = 'factory/despachador-0a1b2c3';
 
-type Operacion = 'vecesPuesta' | 'estaFusionado' | 'leerCambiosBase' | 'listarPrAbiertos' | 'leerPr' | 'leerArchivosPr' | 'leerRevisiones' | 'leerPermiso' | 'leerIssue' | 'leerComentarios' | 'leerChecks'
+type Operacion = 'leerFechasRevisiones' | 'leerUltimaSubida' | 'vecesPuesta' | 'estaFusionado' | 'leerCambiosBase' | 'listarPrAbiertos' | 'leerPr' | 'leerArchivosPr' | 'leerRevisiones' | 'leerPermiso' | 'leerIssue' | 'leerComentarios' | 'leerChecks'
   | 'leerEstados' | 'leerArchivo' | 'check' | 'etiquetas' | 'comentar';
 interface Publicado { sha: string; nombre: string; conclusion: string; titulo: string; resumen: string }
 interface Estado {
   prs: PrAbierto[]; abierto: boolean; sha: string; base: string; total: number; archivos: ArchivoCambiado[]; revisiones: Revision[];
   permisos: Record<string, string>; issue: Partial<Issue>; etiquetas: string[]; comentarios: Comentario[]; estados: EstadoCommit[]; checks: CheckRun[];
-  main: Record<string, string>; rama: Record<string, string>; cambiosBase: string[]; puestas: { fecha: string; actor: string }[]; fusionado: boolean; publicados: Publicado[];
+  main: Record<string, string>; rama: Record<string, string>; cambiosBase: string[]; puestas: { fecha: string; actor: string }[]; fusionado: boolean; fechas: Record<number, { creada: string; cambiada: string }>; subida: { sha: string; fecha: string } | null; publicados: Publicado[];
 }
 interface Ganchos {
   /** Corre antes de cada operación. `n` es la vez que se hace, desde 1. Si lanza, la operación no se hace. */
@@ -34,7 +34,7 @@ interface Ganchos {
 }
 
 const unPr = (p: Partial<PrAbierto> = {}): PrAbierto => ({ numero: 12, rama: 'factory/tarea-7', repo: 'a/b', sha: SHA, base: 'main', autor: APP, ...p });
-const revision = (estado: string, p: Partial<Revision> = {}): Revision => ({ autor: 'ana', estado, sha: SHA, fecha: '2026-01-02T00:00:00Z', ...p });
+const revision = (estado: string, p: Partial<Revision> = {}): Revision => ({ id: 0, autor: 'ana', estado, sha: SHA, fecha: '2026-01-02T00:00:00Z', ...p });
 const aprueba = revision('APPROVED');
 const pide = revision('CHANGES_REQUESTED');
 const verde = (nombre: string, id: number): CheckRun => ({ id, nombre, app: ID_APP_GITHUB_ACTIONS, suite: 1, estado: 'completed', conclusion: 'success', titulo: '' });
@@ -46,7 +46,7 @@ function falso(p: Partial<Estado> = {}, g: Ganchos = {}) {
     prs: [unPr()], abierto: true, sha: SHA, base: 'main', total: 1, archivos: [{ ruta: 'src/a.ts', adiciones: 3, eliminaciones: 1 }], revisiones: [],
     permisos: { ana: 'admin', eva: 'write' }, issue: {}, etiquetas: [ESPERANDO], comentarios: [], estados: [veredicto()],
     checks: ['tipos', 'lint', 'tests', 'e2e', 'estatico', 'secretos'].map(verde),
-    main: { [CONFIG]: JSON.stringify({ rutasSensibles: [], maxLineasDiff: 10 }), [APROBADORAS]: 'ana\neva\n' }, rama: {}, cambiosBase: [], puestas: [], fusionado: false, publicados: [], ...structuredClone(p),
+    main: { [CONFIG]: JSON.stringify({ rutasSensibles: [], maxLineasDiff: 10 }), [APROBADORAS]: 'ana\neva\n' }, rama: {}, cambiosBase: [], puestas: [], fusionado: false, fechas: {}, subida: { sha: SHA, fecha: '2026-01-01T12:00:00Z' }, publicados: [], ...structuredClone(p),
   };
   const llamadas: string[] = [];
   const veces: Record<string, number> = {};
@@ -61,7 +61,10 @@ function falso(p: Partial<Estado> = {}, g: Ganchos = {}) {
     listarPrAbiertos: () => op('listarPrAbiertos', '', () => e.prs),
     leerPr: (n: number) => op('leerPr', String(n), () => ({ abierto: e.abierto, sha: e.sha, base: e.base, archivos: e.total })),
     leerArchivosPr: (n: number) => op('leerArchivosPr', String(n), () => e.archivos),
-    leerRevisiones: (n: number) => op('leerRevisiones', String(n), () => (n === 12 ? e.revisiones : [])),
+    leerRevisiones: (n: number) => op('leerRevisiones', String(n), () => (n === 12 ? e.revisiones.map((r, i) => ({ ...r, id: i + 1 })) : [])),
+    // Las de una revisión que nadie tocó, salvo que se diga otra cosa.
+    leerFechasRevisiones: (n: number) => op('leerFechasRevisiones', String(n), () => (
+      n === 12 ? { ...Object.fromEntries(e.revisiones.map((r, i) => [i + 1, { creada: r.fecha, cambiada: r.fecha }])), ...e.fechas } : {})),
     leerPermiso: (u: string) => op('leerPermiso', u, () => e.permisos[u.toLowerCase()] ?? 'none'),
     leerIssue: (n: number) => op('leerIssue', String(n), () => ({
       numero: n, nodoId: 'I', titulo: 'T', cuerpo: 'C', autor: 'ana', abierto: true, esPr: false, etiquetas: e.etiquetas, ...e.issue,
@@ -84,6 +87,7 @@ function falso(p: Partial<Estado> = {}, g: Ganchos = {}) {
       }];
     }),
     vecesPuesta: (n: number, etiqueta: string) => op('vecesPuesta', `${n} ${etiqueta}`, () => (n === 7 && etiqueta === CAMBIOS ? e.puestas : [])),
+    leerUltimaSubida: (rama: string) => op('leerUltimaSubida', rama, () => (e.prs.some(x => x.rama === rama && x.repo === 'a/b') ? e.subida : null)),
     estaFusionado: (sha: string) => op('estaFusionado', sha, () => sha === SHA && e.fusionado),
     cambiarEtiquetas: (n: number, c: { quitar: string[]; poner: string[] }) => op('etiquetas', String(n), () => {
       llamadas.push(`etiquetas ${n} ${c.poner}`);
@@ -283,6 +287,181 @@ describe('quién aprueba', () => {
   });
 });
 
+// GitHub pasa a la cabeza nueva una aprobación ya enviada, aunque quien aprobó no la haya visto.
+describe('una revisión que GitHub reancló a la cabeza', () => {
+  const subida = { sha: SHA, fecha: '2026-01-02T00:00:01Z' };
+  test.each([false, true])('una aprobación enviada antes de subir la cabeza no pasa, con la delegada en %s', async delegada => {
+    const f = falso({ revisiones: [aprueba], subida, estados: [] });
+    expect(await f.atender({ delegada })).toMatchObject({ conclusion: 'pending', registro: null });
+    expect(f.llamadas).toEqual(['factory/aprobacion pending', 'factory/clasificador success']);
+  });
+  // Es lo que dejó GitHub en vivo: el commit es el nuevo y solo la fecha del cambio la delata.
+  test('una que cambió después de enviarse no pasa, aunque se enviara después de subir', async () => {
+    const f = falso({ revisiones: [aprueba], fechas: { 1: { creada: aprueba.fecha, cambiada: '2026-01-02T00:00:01Z' } } });
+    expect((await f.atender()).conclusion).toBe('pending');
+    expect(f.ultimo('factory/aprobacion')!.resumen).toContain('Vuelve a aprobar');
+  });
+  test('una que se empezó antes de subir la cabeza no pasa', async () => {
+    const f = falso({ revisiones: [aprueba], fechas: { 1: { creada: '2026-01-01T11:00:00Z', cambiada: aprueba.fecha } } });
+    expect((await f.atender()).conclusion).toBe('pending');
+  });
+  test('de una sola que no valga, la buena de otra persona sí pasa', async () => {
+    const f = falso({ revisiones: [aprueba, revision('APPROVED', { autor: 'eva' })], fechas: { 1: { creada: aprueba.fecha, cambiada: '2026-01-02T00:00:01Z' } } });
+    expect((await f.atender()).conclusion).toBe('success');
+    expect(f.ultimo('factory/aprobacion')!.resumen).not.toContain('Vuelve a aprobar');
+  });
+  test('sin ninguna aprobación, no pide que se vuelva a aprobar', async () => {
+    const f = falso();
+    await f.atender();
+    expect(f.ultimo('factory/aprobacion')!.resumen).not.toContain('Vuelve a aprobar');
+  });
+  test('si la de otro commit es la única, tampoco', async () => {
+    const f = falso({ revisiones: [revision('APPROVED', { sha: OTRO })] });
+    await f.atender();
+    expect(f.ultimo('factory/aprobacion')!.resumen).not.toContain('Vuelve a aprobar');
+  });
+  // Leídas al revés, una subida de antes podría juntarse con unas revisiones que GitHub ya movió.
+  test('lee las revisiones, después sus fechas y al final cuándo se subió la cabeza', async () => {
+    const orden: string[] = [];
+    await falso({ revisiones: [aprueba] }, { antes: op => { if (['leerRevisiones', 'leerFechasRevisiones', 'leerUltimaSubida'].includes(op)) orden.push(op); } }).atender();
+    expect(orden).toEqual(['leerRevisiones', 'leerFechasRevisiones', 'leerUltimaSubida', 'leerRevisiones', 'leerFechasRevisiones', 'leerUltimaSubida']);
+  });
+  test.each([
+    ['se volvió a subir el commit que rechazó', { sha: SHA, fecha: '2026-01-09T00:00:00Z' }], ['no se sabe cuándo se subió', null],
+  ])('una petición atendida sobre la cabeza frena la delegada aunque %s', async (_, s) => {
+    const vuelta: Comentario = { autor: APP, fecha: '2026-01-02T00:05:01Z', cuerpo: comentarioTransicion({ de: ESPERANDO, a: CAMBIOS, origen: 'persona', motivo: '' }) };
+    const f = falso({ revisiones: [pide], subida: s, comentarios: [vuelta], puestas: [{ fecha: '2026-01-02T00:05:00Z', actor: APP }] });
+    await f.atender({ delegada: true });
+    expect(f.llamadas).not.toContain('factory/aprobacion success');
+    expect(f.e.etiquetas).toEqual([ESPERANDO]);
+  });
+  test('la del mismo segundo tampoco', async () => {
+    const f = falso({ revisiones: [aprueba], subida: { sha: SHA, fecha: aprueba.fecha } });
+    expect((await f.atender()).conclusion).toBe('pending');
+  });
+  test('una posterior sí', async () =>
+    expect((await falso({ revisiones: [revision('APPROVED', { fecha: '2026-01-02T00:01:02Z' })], subida }).atender()).conclusion).toBe('success'));
+  test('en el minuto siguiente, no', async () =>
+    expect((await falso({ revisiones: [revision('APPROVED', { fecha: '2026-01-02T00:00:30Z' })], subida }).atender()).conclusion).toBe('pending'));
+  test('si la que no vale es de quien no es aprobadora, no pide que se vuelva a aprobar', async () => {
+    const f = falso({ revisiones: [revision('APPROVED', { autor: 'luis' })], subida });
+    await f.atender();
+    expect(f.ultimo('factory/aprobacion')!.resumen).not.toContain('Vuelve a aprobar');
+  });
+  test.each([['no se sabe cuándo se subió', null], ['lo último que consta es otro commit', { sha: OTRO, fecha: '2026-01-01T00:00:00Z' }], ['su fecha no se entiende', { sha: SHA, fecha: '' }]])(
+    'si %s, no pasa', async (_, s) => {
+      const f = falso({ revisiones: [aprueba], subida: s });
+      expect((await f.atender()).conclusion).toBe('pending');
+      expect(f.llamadas).not.toContain('factory/aprobacion success');
+    });
+  test('si se sube otra vez el mismo commit entre las dos lecturas, no llega a pasar', async () => {
+    const f = falso({ revisiones: [aprueba] }, { despues: (op, n, e) => { if (op === 'check' && n === 1) e.subida = subida; } });
+    await f.atender();
+    expect(f.llamadas).not.toContain('factory/aprobacion success');
+  });
+  test('una petición reanclada no se pierde, y se atiende una vez', async () => {
+    const f = falso({ revisiones: [pide], subida });
+    expect((await f.atender()).registro).toMatchObject({ estado: CAMBIOS, datos: { cambiosPedidosPor: 'ana' } });
+    f.e.etiquetas = [ESPERANDO];
+    await f.atender();
+    expect(f.llamadas.filter(l => l.startsWith('etiquetas'))).toHaveLength(1);
+  });
+  test('también en las actualizaciones del despachador', async () => {
+    const preguntadas = new Set<string>();
+    const f = falso({ prs: [unPr({ rama: DESPACHADOR })], archivos: [{ ruta: '.github/workflows/factory.yml', adiciones: 2, eliminaciones: 2 }], revisiones: [aprueba], subida,
+      main: { ...falso().e.main, '.github/workflows/factory.yml': `uses: x/.github/workflows/despachador.yml@${OTRO}\nversion_factory: ${OTRO}\n` },
+      rama: { '.github/workflows/factory.yml': `uses: x/.github/workflows/despachador.yml@0a1b2c3${'d'.repeat(33)}\nversion_factory: 0a1b2c3${'d'.repeat(33)}\n` } },
+    { antes: (op, _, __, que) => { if (op === 'leerUltimaSubida') preguntadas.add(que); } });
+    expect((await f.atender()).conclusion).toBe('pending');
+    expect([...preguntadas]).toEqual([DESPACHADOR]);
+  });
+});
+
+// Al subir otro commit, el success del anterior se queda en él: un force-push que volviera lo encontraría puesto.
+describe('el commit anterior de la rama', () => {
+  const ANTERIOR = 'c'.repeat(40);
+  const con = (p: Partial<Estado> = {}, g: Ganchos = {}, conclusion: string | null = 'success') => {
+    const previo: CheckRun = { id: 500, nombre: 'factory/aprobacion', app: APP_ID, suite: 9, estado: conclusion === null ? 'in_progress' : 'completed', conclusion, titulo: 't' };
+    const f = falso({ revisiones: [], ...p }, g);
+    const leer = f.cliente.leerChecks;
+    f.cliente.leerChecks = async sha => (sha === ANTERIOR ? [previo] : leer(sha));
+    return f;
+  };
+  const enAnterior = (f: ReturnType<typeof falso>) => f.e.publicados.filter(c => c.sha === ANTERIOR).map(c => [c.nombre, c.conclusion]);
+
+  test('si tenía un success, lo tapa antes de nada', async () => {
+    const f = con();
+    await f.atender({ anterior: ANTERIOR });
+    expect(enAnterior(f)).toEqual([['factory/aprobacion', 'pending']]);
+    expect(f.e.publicados[0].sha).toBe(ANTERIOR);
+    expect(f.e.publicados.slice(1).map(c => c.sha)).toEqual([SHA, SHA]);
+  });
+  test.each([[null], ['failure']])('si tenía %j, no lo toca', async conclusion => {
+    const f = con({}, {}, conclusion);
+    await f.atender({ anterior: ANTERIOR });
+    expect(enAnterior(f)).toEqual([]);
+  });
+  test('si ya se fusionó, no lo toca', async () => {
+    const f = con();
+    f.cliente.estaFusionado = async sha => sha === ANTERIOR;
+    await f.atender({ anterior: ANTERIOR });
+    expect(enAnterior(f)).toEqual([]);
+  });
+  test.each(['', SHA, 'main', '0'.repeat(40)])('con %j no hay anterior', async anterior => {
+    const puesto: CheckRun = { id: 500, nombre: 'factory/aprobacion', app: APP_ID, suite: 9, estado: 'completed', conclusion: 'success', titulo: 't' };
+    const leidos = new Set<string>();
+    const f = con({ revisiones: [aprueba], checks: [...falso().e.checks, puesto] });
+    const leer = f.cliente.leerChecks;
+    f.cliente.leerChecks = async sha => { leidos.add(sha); return leer(sha); };
+    expect((await f.atender({ anterior })).conclusion).toBe('success');
+    expect(f.llamadas).toEqual(['factory/clasificador success', 'factory/aprobacion success']);
+    expect([...leidos]).toEqual([SHA]);
+  });
+  test('si ya no se sabe si se fusionó, lo tapa', async () => {
+    const f = con({}, { antes: op => { if (op === 'estaFusionado') error(); } });
+    await f.atender({ anterior: ANTERIOR });
+    expect(enAnterior(f)).toEqual([['factory/aprobacion', 'pending']]);
+  });
+  // Un run atrasado o relanzado: la rama ya volvió a ese commit, o es la cabeza de otro PR.
+  test.each([['la cabeza de este PR', unPr({ sha: ANTERIOR })], ['la de otro', unPr({ numero: 13, rama: 'factory/tarea-8', sha: ANTERIOR })]])('si es %s, no lo toca', async (_, otro) => {
+    const f = con({ prs: [unPr({ numero: 14 }), otro] });
+    await f.atender({ anterior: ANTERIOR });
+    expect(enAnterior(f)).toEqual([]);
+  });
+  // Si no, cualquiera evitaría que se tapara abriendo un PR con él.
+  test('si lo tiene el PR de un fork, lo tapa igual', async () => {
+    const f = con({ prs: [unPr(), unPr({ numero: 13, repo: 'x/b', sha: ANTERIOR })] });
+    await f.atender({ anterior: ANTERIOR });
+    expect(enAnterior(f)).toEqual([['factory/aprobacion', 'pending']]);
+  });
+  test('el nombre del repositorio no distingue mayúsculas', async () => {
+    const f = con({ prs: [unPr(), unPr({ numero: 13, repo: 'A/B', sha: ANTERIOR })] });
+    await f.atender({ anterior: ANTERIOR });
+    expect(enAnterior(f)).toEqual([]);
+  });
+  test.each([1, 2, 3, 4])('si falla %i veces, insiste', async fallos => {
+    let restantes = fallos;
+    const f = con({}, { antes: op => { if (op === 'check' && restantes-- > 0) error(); } });
+    await f.atender({ anterior: ANTERIOR });
+    expect(enAnterior(f)).toEqual([['factory/aprobacion', 'pending']]);
+    expect(f.esperas).toHaveLength(fallos);
+  });
+  // Lo de la cabeza no espera a que se arregle.
+  test('si no hay manera, evalúa la cabeza igual y termina mal', async () => {
+    const f = con({ revisiones: [pide] });
+    const publicar = f.cliente.publicarCheck;
+    f.cliente.publicarCheck = async c => (c.sha === ANTERIOR ? error() : publicar(c));
+    await expect(f.atender({ anterior: ANTERIOR })).rejects.toThrow('GitHub no responde');
+    expect(f.e.publicados.map(c => [c.sha, c.nombre, c.titulo])).toEqual([[SHA, 'factory/aprobacion', 'Cambios pedidos'], [SHA, 'factory/clasificador', 'Riesgo bajo']]);
+    expect(f.e.etiquetas).toEqual([CAMBIOS]);
+  });
+  test('lo mira antes de leer nada del PR, por si luego falla', async () => {
+    const f = con({}, { antes: (op, _, e) => { if (op === 'leerPr') { expect(e.publicados.map(c => c.sha)).toEqual([ANTERIOR]); error(); } } });
+    await expect(f.atender({ anterior: ANTERIOR })).rejects.toThrow();
+    expect(enAnterior(f)).toEqual([['factory/aprobacion', 'pending']]);
+  });
+});
+
 describe('si cambia la base del PR', () => {
   test('una aprobación anterior ya no vale: el diff era otro', async () => {
     const f = falso({ revisiones: [aprueba], cambiosBase: ['2026-01-02T00:00:01Z'] });
@@ -414,7 +593,7 @@ describe('lo que cambia a mitad', () => {
   });
 
   // El diff y las revisiones se leen en varias peticiones: si la cabeza cambia entre ellas, no son del mismo commit.
-  test.each(['leerArchivosPr', 'leerRevisiones', 'leerChecks', 'leerEstados', 'leerIssue', 'leerArchivo'] as Operacion[])('si la cabeza cambia al hacer %s, no publica nada', async cual => {
+  test.each(['leerFechasRevisiones', 'leerUltimaSubida', 'leerArchivosPr', 'leerRevisiones', 'leerChecks', 'leerEstados', 'leerIssue', 'leerArchivo'] as Operacion[])('si la cabeza cambia al hacer %s, no publica nada', async cual => {
     const f = falso(aprobado, { antes: (op, n, e) => { if (op === cual && n === 1) e.sha = OTRO; } });
     expect(await f.atender()).toMatchObject({ conclusion: null });
     expect(f.llamadas).toEqual([]);
@@ -494,7 +673,7 @@ describe('un success de antes', () => {
     expect(f.llamadas).toEqual(['factory/clasificador success', 'factory/aprobacion pending']);
   });
 
-  test.each(['vecesPuesta', 'leerCambiosBase', 'listarPrAbiertos', 'leerPr', 'leerArchivosPr', 'leerRevisiones', 'leerPermiso', 'leerIssue', 'leerChecks', 'leerEstados', 'leerArchivo', 'leerComentarios'] as Operacion[])(
+  test.each(['leerFechasRevisiones', 'leerUltimaSubida', 'vecesPuesta', 'leerCambiosBase', 'listarPrAbiertos', 'leerPr', 'leerArchivosPr', 'leerRevisiones', 'leerPermiso', 'leerIssue', 'leerChecks', 'leerEstados', 'leerArchivo', 'leerComentarios'] as Operacion[])(
     'si falla %s, lo tapa y termina mal', async cual => {
       const f = falso({ revisiones: [aprueba], checks: conPrevio() }, { antes: op => { if (op === cual) error(); } });
       await expect(f.atender()).rejects.toThrow('GitHub no responde');
@@ -766,8 +945,16 @@ describe('pedir cambios', () => {
   });
   test('con el comentario de la puerta, sí', async () => {
     const vuelta: Comentario = { autor: APP, fecha: '2026-01-02T00:05:01Z', cuerpo: comentarioTransicion({ de: ESPERANDO, a: CAMBIOS, origen: 'persona', motivo: '' }) };
-    const f = falso({ revisiones: [revision('CHANGES_REQUESTED', { sha: OTRO })], comentarios: [vuelta] });
+    const f = falso({ revisiones: [revision('CHANGES_REQUESTED', { sha: OTRO })], comentarios: [vuelta], puestas: [{ fecha: '2026-01-02T00:05:00Z', actor: APP }] });
     expect((await f.atender({ delegada: true })).conclusion).toBe('success');
+  });
+
+  test('una hecha entre la etiqueta y su comentario no la leyó nadie: frena la delegada y vuelve al implementador', async () => {
+    const vuelta: Comentario = { autor: APP, fecha: '2026-01-02T00:05:37Z', cuerpo: comentarioTransicion({ de: ESPERANDO, a: CAMBIOS, origen: 'persona', motivo: '' }) };
+    const f = falso({ revisiones: [revision('CHANGES_REQUESTED', { sha: OTRO, fecha: '2026-01-02T00:05:35Z' })], comentarios: [vuelta], puestas: [{ fecha: '2026-01-02T00:05:00Z', actor: APP }] });
+    await f.atender({ delegada: true });
+    expect(f.llamadas).not.toContain('factory/aprobacion success');
+    expect(f.e.etiquetas).toEqual([CAMBIOS]);
   });
 
   test('si otra aprobadora aprueba entre las dos lecturas, la tarea no vuelve atrás', async () => {

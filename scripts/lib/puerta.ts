@@ -108,17 +108,58 @@ export const comentariosDeVuelta = (comentarios: Comentario[], appLogin: string)
   propiosEnOrden(comentarios, appLogin).filter(c => esVuelta(c, 'persona'));
 
 /**
- * Las veces que la tarea pudo volver al implementador porque lo pidió una persona, sin que haya un comentario de la puerta que lo diga.
+ * Cuándo volvió la tarea al implementador, según esos comentarios: cuando la aplicación puso la etiqueta, que es lo que lo lanza. El
+ * comentario puede tardar, y lo que se pidió entre los dos no lo leyó nadie. Sin su etiqueta, un comentario no demuestra nada.
+ */
+export function fechasDeVuelta(comentarios: Comentario[], puestas: { fecha: string; actor: string }[], appLogin: string): string[] {
+  return comentariosDeVuelta(comentarios, appLogin).flatMap(c => {
+    const antes = puestas.filter(p => p.actor === appLogin && Date.parse(p.fecha) <= Date.parse(c.fecha));
+    return antes.toSorted((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha)).slice(0, 1).map(p => p.fecha);
+  });
+}
+
+/**
+ * Las veces que la tarea pudo volver al implementador porque lo pidió una persona, aunque no conste del todo.
  * `puestas` son las veces que se puso la etiqueta, sin las de quien no puede lanzarlo. Cuentan las que puso una persona y las de la
- * aplicación, salvo si las explica un comentario del revisor: el de la puerta pudo no llegar, y el implementador arrancó igual.
+ * aplicación, salvo si las explica un comentario del revisor: el de la puerta pudo no llegar, y el implementador arrancó igual. También
+ * cuenta un comentario de la puerta si falta su etiqueta.
  */
 export function vueltasPosibles(comentarios: Comentario[], puestas: { fecha: string; actor: string }[], appLogin: string): string[] {
   const delRevisor = propiosEnOrden(comentarios, appLogin).filter(c => esVuelta(c, 'revisor')).map(c => Date.parse(c.fecha));
   const enOrden = puestas.toSorted((a, b) => Date.parse(a.fecha) - Date.parse(b.fecha));
-  return enOrden.filter(({ fecha, actor }, i) => {
+  const porEtiqueta = enOrden.filter(({ fecha, actor }, i) => {
     const hasta = i + 1 < enOrden.length ? Date.parse(enOrden[i + 1].fecha) : Infinity;
     return actor !== appLogin || !delRevisor.some(t => t >= Date.parse(fecha) && t < hasta);
-  }).map(x => x.fecha);
+  });
+  const sinEtiqueta = comentariosDeVuelta(comentarios, appLogin)
+    .filter(c => !puestas.some(p => p.actor === appLogin && Date.parse(p.fecha) <= Date.parse(c.fecha)));
+  return [...sinEtiqueta, ...porEtiqueta].map(x => x.fecha);
+}
+
+// GitHub da las fechas en segundos, y mueve las aprobaciones un momento después de la subida. Si una se enviara justo entonces, su fecha
+// no lo diría.
+const MARGEN_SUBIDA_MS = 60_000;
+
+/** Cuándo se empezó una revisión y cuándo cambió por última vez, por su id. */
+export type FechasRevisiones = Record<number, { creada: string; cambiada: string }>;
+
+/**
+ * Deja como de la cabeza solo las aprobaciones de quien la vio. El commit que da la API no basta: al subir otro, GitHub pasa a él una
+ * aprobación ya enviada, y solo la delata la fecha del cambio. Vale si se empezó y se envió después de subir la cabeza, y nada la ha
+ * cambiado desde que se envió. Ante la duda, no. Lo demás no se toca: una petición de cambios tiene que seguir frenando.
+ * `fuera` son quienes tienen alguna que no vale.
+ */
+export function soloVistas<R extends RevisionHumana & { id: number }>(
+  revisiones: R[], fechas: FechasRevisiones, cabeza: string, subida: { sha: string; fecha: string } | null,
+): { revisiones: R[]; fuera: string[] } {
+  const desde = subida?.sha === cabeza ? Date.parse(subida.fecha) + MARGEN_SUBIDA_MS : NaN;
+  const vista = (r: R): boolean => {
+    const enviada = Date.parse(r.fecha);
+    const f = fechas[r.id];
+    return f !== undefined && Date.parse(f.creada) > desde && enviada > desde && Date.parse(f.cambiada) === enviada;
+  };
+  const noVista = (r: R) => r.estado === 'APPROVED' && r.sha === cabeza && !vista(r);
+  return { revisiones: revisiones.map(r => (noVista(r) ? { ...r, sha: '' } : r)), fuera: revisiones.filter(noVista).map(r => r.autor) };
 }
 
 /** Una aprobación anterior a un cambio de base se dio viendo otro diff, aunque el commit sea el mismo: vale como una descartada. */
@@ -129,7 +170,7 @@ export function sinLasDeOtraBase(revisiones: RevisionHumana[], cambios: string[]
 }
 
 /** Las revisiones de la API. La que aún no se envió no cuenta, y lo que no se conoce vale como una descartada: no aprueba nada. */
-export function revisionesHumanas(revisiones: Revision[]): RevisionHumana[] {
+export function revisionesHumanas(revisiones: Revision[]): (RevisionHumana & { id: number })[] {
   return revisiones.filter(r => r.estado !== 'PENDING').map(r => ({
     ...r,
     estado: r.estado === 'APPROVED' || r.estado === 'CHANGES_REQUESTED' || r.estado === 'COMMENTED' ? r.estado : 'DISMISSED',
