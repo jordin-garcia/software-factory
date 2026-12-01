@@ -297,16 +297,18 @@ describe('una revisión que GitHub reancló a la cabeza', () => {
   });
   // Es lo que dejó GitHub en vivo: el commit es el nuevo y solo la fecha del cambio la delata.
   test('una que cambió después de enviarse no pasa, aunque se enviara después de subir', async () => {
-    const f = falso({ revisiones: [aprueba], fechas: { 1: { creada: aprueba.fecha, cambiada: '2026-01-02T00:00:01Z' } } });
+    const f = falso({ revisiones: [aprueba], fechas: { 1: { creada: aprueba.fecha, cambiada: '2026-01-02T00:01:12Z' } } });
     expect((await f.atender()).conclusion).toBe('pending');
     expect(f.ultimo('factory/aprobacion')!.resumen).toContain('Vuelve a aprobar');
   });
+  test('una que consta cambiada un segundo después de enviarse pasa', async () =>
+    expect((await falso({ revisiones: [aprueba], fechas: { 1: { creada: aprueba.fecha, cambiada: '2026-01-02T00:00:01Z' } } }).atender()).conclusion).toBe('success'));
   test('una que se empezó antes de subir la cabeza no pasa', async () => {
     const f = falso({ revisiones: [aprueba], fechas: { 1: { creada: '2026-01-01T11:00:00Z', cambiada: aprueba.fecha } } });
     expect((await f.atender()).conclusion).toBe('pending');
   });
   test('de una sola que no valga, la buena de otra persona sí pasa', async () => {
-    const f = falso({ revisiones: [aprueba, revision('APPROVED', { autor: 'eva' })], fechas: { 1: { creada: aprueba.fecha, cambiada: '2026-01-02T00:00:01Z' } } });
+    const f = falso({ revisiones: [aprueba, revision('APPROVED', { autor: 'eva' })], fechas: { 1: { creada: aprueba.fecha, cambiada: '2026-01-02T00:01:12Z' } } });
     expect((await f.atender()).conclusion).toBe('success');
     expect(f.ultimo('factory/aprobacion')!.resumen).not.toContain('Vuelve a aprobar');
   });

@@ -531,6 +531,12 @@ describe('soloVistas', () => {
   test.each([['2026-01-02T00:00:01Z', false], ['2026-01-02T00:00:59Z', false], ['2026-01-02T00:01:00Z', false], ['2026-01-02T00:01:01Z', true]])('enviada a las %s: %s', (f, esperado) =>
     expect(vale(ap(f), fechas(f, f))).toBe(esperado));
   test('empezada dentro del margen y enviada fuera, no vale', () => expect(vale(ap(dia(3)), fechas('2026-01-02T00:00:30Z', dia(3)))).toBe(false));
+  // Al enviarla, GitHub a veces anota el cambio un segundo después: comprobado el 2026-12-01 con `gh pr review --approve`.
+  test.each([[0, true], [1, true], [5, true], [6, false], [60, false], [-1, false]])('si consta cambiada %i segundos después de enviarse: %s', (s, esperado) =>
+    expect(vale(ap(dia(3)), fechas(dia(3), new Date(Date.parse(dia(3)) + s * 1000).toISOString()))).toBe(esperado));
+  // Una subida justo después de enviarla la mueve enseguida: la delata la hora de la subida, no la del cambio.
+  test('movida por una subida de un segundo después, no vale', () =>
+    expect(vale(ap(dia(3)), fechas(dia(3), '2026-01-03T00:00:02Z'), { sha: SHA, fecha: '2026-01-03T00:00:01Z' })).toBe(false));
   test('empezada o enviada justo en el margen, no vale', () => {
     expect(vale(ap(dia(3)), fechas('2026-01-02T00:01:00Z', dia(3)))).toBe(false);
     expect(vale(ap('2026-01-02T00:01:00Z'), fechas(dia(3), '2026-01-02T00:01:00Z'))).toBe(false);
@@ -539,7 +545,7 @@ describe('soloVistas', () => {
     ['enviada antes de subir la cabeza', ap(dia(1)), fechas(dia(1), dia(1))], ['la que reancló GitHub: enviada antes y cambiada después', ap(dia(1)), fechas(dia(1), dia(2))],
     ['en el mismo segundo', ap(dia(2)), fechas(dia(2), dia(2))], ['enviada antes aunque conste empezada después', ap(dia(1)), fechas(dia(3), dia(1))],
     ['enviada en el mismo segundo aunque conste empezada después', ap(dia(2)), fechas(dia(3), dia(2))], ['empezada antes y enviada después', ap(dia(3)), fechas(dia(1), dia(3))], ['empezada en el mismo segundo', ap(dia(3)), fechas(dia(2), dia(3))],
-    ['tocada después de enviarla', ap(dia(3)), fechas(dia(3), dia(4))], ['tocada un segundo después', ap(dia(3)), fechas(dia(3), '2026-01-03T00:00:01Z')], ['sin sus fechas', ap(dia(3)), {}],
+    ['tocada después de enviarla', ap(dia(3)), fechas(dia(3), dia(4))], ['sin sus fechas', ap(dia(3)), {}],
     ['con la fecha de empezarla ilegible', ap(dia(3)), fechas('', dia(3))], ['con la de cambiarla ilegible', ap(dia(3)), fechas(dia(3), '')], ['con todas ilegibles', ap(''), fechas('', '')],
   ])('%s: no vale', (_, r, f) => expect(vale(r, f)).toBe(false));
   test.each([

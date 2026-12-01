@@ -532,7 +532,7 @@ describe('puerta', { timeout: 90_000 }, () => {
   });
 
   test('una que cambió después de enviarse no pasa', () =>
-    expect(puerta({ estado: { revisiones: [{ ...aprueba, cambiada: '2026-01-01T00:00:01Z' }] } })).toMatchObject({ codigo: 0, success: false, aprobacion: { status: 'in_progress' } }));
+    expect(puerta({ estado: { revisiones: [{ ...aprueba, cambiada: '2026-01-01T00:01:12Z' }] } })).toMatchObject({ codigo: 0, success: false, aprobacion: { status: 'in_progress' } }));
 
   test('si el commit anterior ya se fusionó, no lo toca', () => {
     const previo = { ...verde('factory/aprobacion', 500), head_sha: OTRO, app: { id: 99 } };

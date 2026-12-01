@@ -139,6 +139,8 @@ export function vueltasPosibles(comentarios: Comentario[], puestas: { fecha: str
 // GitHub da las fechas en segundos, y mueve las aprobaciones un momento después de la subida. Si una se enviara justo entonces, su fecha
 // no lo diría.
 const MARGEN_SUBIDA_MS = 60_000;
+// Al enviar una revisión, GitHub puede anotar el cambio un segundo después. No abre nada: para moverla hace falta una subida posterior.
+const MARGEN_ENVIO_MS = 5_000;
 
 /** Cuándo se empezó una revisión y cuándo cambió por última vez, por su id. */
 export type FechasRevisiones = Record<number, { creada: string; cambiada: string }>;
@@ -156,7 +158,8 @@ export function soloVistas<R extends RevisionHumana & { id: number }>(
   const vista = (r: R): boolean => {
     const enviada = Date.parse(r.fecha);
     const f = fechas[r.id];
-    return f !== undefined && Date.parse(f.creada) > desde && enviada > desde && Date.parse(f.cambiada) === enviada;
+    return f !== undefined && Date.parse(f.creada) > desde && enviada > desde
+      && Date.parse(f.cambiada) >= enviada && Date.parse(f.cambiada) <= enviada + MARGEN_ENVIO_MS;
   };
   const noVista = (r: R) => r.estado === 'APPROVED' && r.sha === cabeza && !vista(r);
   return { revisiones: revisiones.map(r => (noVista(r) ? { ...r, sha: '' } : r)), fuera: revisiones.filter(noVista).map(r => r.autor) };
