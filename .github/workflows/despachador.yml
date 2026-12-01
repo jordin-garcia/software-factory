@@ -2,7 +2,7 @@ name: despachador
 
 # Flujo reutilizable al que llama el factory.yml de cada proyecto. Solo conecta: la lógica está en scripts/.
 # Cada rol se parte en un trabajo de agente, sin ningún token de escritura, y uno de publicación, determinista.
-# crear-tareas no lleva agente: es un único trabajo determinista.
+# crear-tareas y la puerta no llevan agente: son un único trabajo determinista cada uno.
 on:
   workflow_call:
     inputs:
@@ -41,7 +41,7 @@ permissions:
   contents: read
 
 jobs:
-  # Decide si el evento ejecuta un rol. Solo mira issues: los PR no llegan a ninguno de estos trabajos.
+  # Decide si el evento ejecuta un rol. Solo mira issues: de los PR se ocupa la puerta, y no llegan a ningún agente.
   # Si va a trabajar un agente, reúne aquí el texto que va a leer: filtrarlo exige consultar permisos.
   guardia:
     if: github.event_name == 'issues'
@@ -544,15 +544,79 @@ jobs:
           retention-days: 1
           overwrite: true
 
+  # Decide si un PR se puede fusionar. Sin agente ni cupo, y sin clonar ni ejecutar nada del PR: lo lee todo por la API, y la
+  # configuración, de main. No mira FACTORY_ACTIVA ni el horario: una aprobación vale igual con la factory apagada.
+  # Solo se llega aquí por un evento que no es de un issue, y publicar un check no dispara ninguno de ellos.
+  puerta:
+    if: >-
+      (((github.event_name == 'pull_request_target' && github.event.action != 'closed' &&
+      (github.event.action != 'edited' || github.event.changes.base)) || github.event_name == 'pull_request_review') &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (startsWith(github.event.pull_request.head.ref, 'factory/tarea-') || startsWith(github.event.pull_request.head.ref, 'factory/despachador-'))) ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (startsWith(github.event.workflow_run.head_branch, 'factory/tarea-') || startsWith(github.event.workflow_run.head_branch, 'factory/despachador-'))) ||
+      (github.event_name == 'status' && github.event.context == 'factory/revisor')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Por commit, que es lo que traen los cuatro eventos. La que llega espera: cancelar a la que está en curso podría dejarla a medias.
+    concurrency:
+      group: factory-puerta-${{ github.repository }}-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.event.sha }}
+      cancel-in-progress: false
+    outputs:
+      registrar: ${{ steps.puerta.outputs.registrar }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: jordin-garcia/software-factory
+          ref: ${{ inputs.version_factory }}
+          path: .factory-src
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: .factory-src
+      - id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ inputs.app_client_id }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-checks: write
+          permission-contents: read
+          permission-issues: write
+          permission-metadata: read
+          permission-pull-requests: read
+          permission-statuses: read
+      - id: puerta
+        name: Evaluar la puerta
+        working-directory: .factory-src
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          FACTORY_APP_LOGIN: ${{ inputs.app_login }}
+          FACTORY_APP_ID: ${{ inputs.app_id }}
+          FACTORY_APROBACION_DELEGADA: ${{ inputs.aprobacion_delegada }}
+          SHA: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.event.sha }}
+        run: npx tsx scripts/cli/puerta.ts --sha "$SHA" --resumen "$RUNNER_TEMP/resumen.json"
+      - if: steps.puerta.outputs.registrar == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: resumen
+          path: ${{ runner.temp }}/resumen.json
+          retention-days: 1
+          overwrite: true
+
   # Cada evento lanza un solo rol: el artefacto `resumen` es del único trabajo de publicación que corrió.
+  # La puerta solo deja uno cuando decide algo nuevo.
   registrar:
-    needs: [planificar-publicar, crear-tareas, implementar-publicar, revisar-publicar]
+    needs: [planificar-publicar, crear-tareas, implementar-publicar, revisar-publicar, puerta]
     if: >-
       always() &&
       ((needs.planificar-publicar.result != 'skipped' && needs.planificar-publicar.result != 'cancelled') ||
       (needs.crear-tareas.result != 'skipped' && needs.crear-tareas.result != 'cancelled') ||
       (needs.implementar-publicar.result != 'skipped' && needs.implementar-publicar.result != 'cancelled') ||
-      (needs.revisar-publicar.result != 'skipped' && needs.revisar-publicar.result != 'cancelled'))
+      (needs.revisar-publicar.result != 'skipped' && needs.revisar-publicar.result != 'cancelled') ||
+      needs.puerta.outputs.registrar == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

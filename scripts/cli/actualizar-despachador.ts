@@ -1,5 +1,6 @@
 // Abre en cada proyecto un PR que fija su factory.yml a otro commit de la factory.
-// Lo lanza actualizar-despachador.yml con FACTORY_ADMIN_TOKEN en GH_TOKEN: la aplicación no tiene Workflows.
+// Lo lanza actualizar-despachador.yml con FACTORY_ADMIN_TOKEN en GH_TOKEN, para la rama y el commit: la aplicación no tiene Workflows.
+// El PR lo abre la aplicación, con su token en GH_TOKEN_APP: quien tiene el de administración no podría aprobar un PR suyo.
 // Uso: tsx scripts/cli/actualizar-despachador.ts --sha <commit de main de la factory>
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
@@ -12,7 +13,8 @@ const RUTA = '.github/workflows/factory.yml';
 ejecutar(async () => {
   const token = process.env.GH_TOKEN;
   const repositorio = process.env.GITHUB_REPOSITORY;
-  if (!token || !repositorio) throw new Error('Faltan GH_TOKEN o GITHUB_REPOSITORY');
+  const tokenApp = process.env.GH_TOKEN_APP;
+  if (!token || !tokenApp || !repositorio) throw new Error('Faltan GH_TOKEN, GH_TOKEN_APP o GITHUB_REPOSITORY');
   const [propietario, repoFactory] = repositorio.split('/');
 
   const { values } = parseArgs({ options: { sha: { type: 'string' } }, strict: true });
@@ -20,6 +22,7 @@ ejecutar(async () => {
   validarSha(sha);
 
   const gh = new Octokit({ auth: token });
+  const aplicacion = new Octokit({ auth: tokenApp });
 
   // Solo se fija un commit que ya está en main de la factory, nunca uno de una rama sin revisar.
   const { data: comparacion } = await gh.rest.repos.compareCommits({ owner: propietario, repo: repoFactory, base: sha, head: 'main' });
@@ -43,7 +46,7 @@ ejecutar(async () => {
 
     const { data: abiertos } = await gh.rest.pulls.list({ ...base, head: `${owner}:${rama}`, state: 'open' });
     if (abiertos.length > 0) {
-      console.log(`- ${p.repo}: ya tiene el PR #${abiertos[0].number}`);
+      console.log(`- ${p.repo}: ya tiene el PR #${abiertos[0].number}. Si no lo abrió la aplicación, ciérralo y relanza: no se podría aprobar`);
       continue;
     }
 
@@ -59,7 +62,7 @@ ejecutar(async () => {
       message: `ci: fijar el despachador de la factory en ${corto}`,
       content: Buffer.from(nuevo).toString('base64'),
     });
-    const { data: pr } = await gh.rest.pulls.create({
+    const { data: pr } = await aplicacion.rest.pulls.create({
       ...base, head: rama, base: 'main',
       title: `Fijar el despachador de la factory en ${corto}`,
       body: `Cambia el commit de \`${repositorio}\` que usa \`${RUTA}\` a [\`${corto}\`](https://github.com/${repositorio}/commit/${sha}).\n\n`

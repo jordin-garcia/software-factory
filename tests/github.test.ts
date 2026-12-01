@@ -1,5 +1,7 @@
-import { describe, expect, test } from 'vitest';
-import { aArchivoCambiado, aComentario, aComentarioEnCodigo, aIssue, aPermiso, etiquetasTras, vecesPuesta } from '../scripts/lib/github.js';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import {
+  aArchivoCambiado, aCheckRun, aComentario, aComentarioEnCodigo, aEstadoCommit, aIssue, aPermiso, aPrAbierto, cambiosDeBase, crearCliente, etiquetasTras, vecesPuesta,
+} from '../scripts/lib/github.js';
 
 describe('aPermiso', () => {
   test.each([
@@ -71,4 +73,129 @@ describe('vecesPuesta', () => {
     { fecha: '2026-01-02T00:00:00Z', actor: 'ana' }, { fecha: '2026-01-01T00:00:00Z', actor: 'app[bot]' }, { fecha: '2026-01-06T00:00:00Z', actor: '' },
   ]));
   test('si no se puso nunca, ninguna', () => expect(vecesPuesta(eventos, 'c')).toEqual([]));
+});
+
+describe('aPrAbierto', () => {
+  const d = { number: 12, user: { login: 'app[bot]' }, base: { ref: 'main' }, head: { ref: 'factory/tarea-7', sha: 'abc', repo: { full_name: 'a/b' } } };
+  test('dice de qué repositorio es la rama, y quién lo abrió', () =>
+    expect(aPrAbierto(d)).toEqual({ numero: 12, rama: 'factory/tarea-7', repo: 'a/b', sha: 'abc', base: 'main', autor: 'app[bot]' }));
+  test('de un fork borrado no se sabe el repositorio', () => expect(aPrAbierto({ ...d, head: { ...d.head, repo: null } }).repo).toBe(''));
+  test('sin autor', () => expect(aPrAbierto({ ...d, user: null }).autor).toBe(''));
+});
+
+describe('aCheckRun', () => {
+  const c = { id: 5, name: 'tests', status: 'completed', conclusion: 'success', app: { id: 15368 }, check_suite: { id: 8 }, output: { title: 'T' } };
+  test('con la aplicación que lo publicó y su grupo', () =>
+    expect(aCheckRun(c)).toEqual({ id: 5, nombre: 'tests', app: 15368, suite: 8, estado: 'completed', conclusion: 'success', titulo: 'T' }));
+  test('sin terminar, con su estado y sin conclusión', () =>
+    expect(aCheckRun({ ...c, status: 'in_progress', conclusion: null })).toMatchObject({ estado: 'in_progress', conclusion: null }));
+  test('sin aplicación, sin grupo y sin título no rompe nada', () =>
+    expect(aCheckRun({ ...c, app: null, check_suite: null, output: { title: null } })).toMatchObject({ app: 0, suite: 0, titulo: '' }));
+});
+
+describe('aEstadoCommit', () => {
+  const e = { id: 5, context: 'factory/revisor', state: 'success', creator: { login: 'app[bot]' } };
+  test('con quién lo publicó', () => expect(aEstadoCommit(e)).toEqual({ id: 5, contexto: 'factory/revisor', estado: 'success', autor: 'app[bot]' }));
+  test('sin autor', () => expect(aEstadoCommit({ ...e, creator: null }).autor).toBe(''));
+});
+
+describe('cambiosDeBase', () => {
+  const e = (event: string, dia: number) => ({ event, created_at: `2026-01-0${dia}T00:00:00Z` });
+  test('cuándo cambió la base de un PR, a mano o sola', () =>
+    expect(cambiosDeBase([e('labeled', 1), e('base_ref_changed', 2), e('closed', 3), e('automatic_base_change_succeeded', 4)]))
+      .toEqual(['2026-01-02T00:00:00Z', '2026-01-04T00:00:00Z']));
+});
+
+describe('crearCliente', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  /** Un cliente contra una API que responde con `responder`. Guarda cada petición. */
+  function con(responder: (ruta: URL) => unknown) {
+    const peticiones: { metodo: string; ruta: string; consulta: Record<string, string>; cuerpo: unknown }[] = [];
+    vi.stubGlobal('fetch', async (entrada: string, o: { method?: string; body?: string } = {}) => {
+      const url = new URL(entrada);
+      peticiones.push({ metodo: o.method ?? 'GET', ruta: url.pathname, consulta: Object.fromEntries(url.searchParams), cuerpo: o.body ? JSON.parse(o.body) : null });
+      const pagina = Number(url.searchParams.get('page') ?? '1');
+      const headers: Record<string, string> = { 'content-type': 'application/json' };
+      const siguiente = new URL(url);
+      siguiente.searchParams.set('page', String(pagina + 1));
+      if (pagina < 3 && (o.method ?? 'GET') === 'GET') headers.link = `<${siguiente.href}>; rel="next"`;
+      // Octokit pagina los checks a partir de la URL de la respuesta, que aquí no pone nadie.
+      return Object.defineProperty(new Response(JSON.stringify(responder(url)), { status: 200, headers }), 'url', { value: url.href });
+    });
+    return { cliente: crearCliente('x', 'a/b'), peticiones };
+  }
+  const pagina = (u: URL) => Number(u.searchParams.get('page') ?? '1');
+
+  describe('publicarCheck', () => {
+    const c = { sha: 'abc', nombre: 'factory/aprobacion', titulo: 'T', resumen: 'R' };
+    test.each(['success', 'failure', 'neutral'] as const)('%s queda terminado', async conclusion => {
+      const { cliente, peticiones } = con(() => ({}));
+      await cliente.publicarCheck({ ...c, conclusion });
+      expect(peticiones).toEqual([{ metodo: 'POST', ruta: '/repos/a/b/check-runs', consulta: {}, cuerpo: {
+        head_sha: 'abc', name: 'factory/aprobacion', status: 'completed', conclusion, output: { title: 'T', summary: 'R' },
+      } }]);
+    });
+    // Con una conclusión, GitHub lo daría por terminado.
+    test('pending es uno nuevo sin terminar', async () => {
+      const { cliente, peticiones } = con(() => ({}));
+      await cliente.publicarCheck({ ...c, conclusion: 'pending' });
+      expect(peticiones).toEqual([{ metodo: 'POST', ruta: '/repos/a/b/check-runs', consulta: {}, cuerpo: {
+        head_sha: 'abc', name: 'factory/aprobacion', status: 'in_progress', output: { title: 'T', summary: 'R' },
+      } }]);
+    });
+  });
+
+  test('leerPr dice cuántos archivos cambia', async () => {
+    const { cliente } = con(() => ({ state: 'open', head: { sha: 'abc' }, base: { ref: 'main' }, changed_files: 7 }));
+    expect(await cliente.leerPr(12)).toEqual({ abierto: true, sha: 'abc', base: 'main', archivos: 7 });
+  });
+  test('y si está cerrado', async () => {
+    const { cliente } = con(() => ({ state: 'closed', head: { sha: 'abc' }, base: { ref: 'main' }, changed_files: 7 }));
+    expect((await cliente.leerPr(12)).abierto).toBe(false);
+  });
+
+  test('listarPrAbiertos los lee todos, y solo los abiertos', async () => {
+    const { cliente, peticiones } = con(u => [{ number: pagina(u), user: null, base: { ref: 'main' }, head: { ref: 'r', sha: 's', repo: null } }]);
+    expect((await cliente.listarPrAbiertos()).map(p => p.numero)).toEqual([1, 2, 3]);
+    expect(peticiones[0]).toMatchObject({ ruta: '/repos/a/b/pulls', consulta: { state: 'open', per_page: '100' } });
+    expect(peticiones[0].consulta).not.toHaveProperty('head');
+  });
+
+  test('leerChecks los lee todos, también los sustituidos', async () => {
+    const { cliente, peticiones } = con(u => ({ total_count: 3, check_runs: [{ id: pagina(u), name: 'tests', status: 'queued', conclusion: null }] }));
+    expect((await cliente.leerChecks('abc')).map(c => c.id)).toEqual([1, 2, 3]);
+    expect(peticiones[0]).toMatchObject({ ruta: '/repos/a/b/commits/abc/check-runs', consulta: { filter: 'all', per_page: '100' } });
+  });
+
+  test.each([
+    ['su PR se fusionó', [{ merged_at: '2026-01-01T00:00:00Z', head: { sha: 'abc' }, base: { ref: 'main' } }], true],
+    ['se fusionó en otra rama', [{ merged_at: '2026-01-01T00:00:00Z', head: { sha: 'abc' }, base: { ref: 'otra' } }], false], ['se cerró sin fusionar', [{ merged_at: null, head: { sha: 'abc' }, base: { ref: 'main' } }], false],
+    ['el que se fusionó lo lleva, pero no es su cabeza', [{ merged_at: '2026-01-01T00:00:00Z', head: { sha: 'otro' }, base: { ref: 'main' } }], false], ['no está en ninguno', [], false],
+  ])('estaFusionado: si %s', async (_, prs, esperado) => {
+    const { cliente, peticiones } = con(() => prs);
+    expect(await cliente.estaFusionado('abc')).toBe(esperado);
+    expect(peticiones[0].ruta).toBe('/repos/a/b/commits/abc/pulls');
+  });
+
+  test('leerCambiosBase los lee todos', async () => {
+    const { cliente, peticiones } = con(u => [{ event: 'base_ref_changed', created_at: `f${pagina(u)}` }]);
+    expect(await cliente.leerCambiosBase(12)).toEqual(['f1', 'f2', 'f3']);
+    expect(peticiones[0]).toMatchObject({ ruta: '/repos/a/b/issues/12/events', consulta: { per_page: '100' } });
+  });
+
+  test('leerEstados los lee todos', async () => {
+    const { cliente, peticiones } = con(u => [{ id: pagina(u), context: 'c', state: 'success', creator: null }]);
+    expect((await cliente.leerEstados('abc')).map(e => e.id)).toEqual([1, 2, 3]);
+    expect(peticiones[0]).toMatchObject({ ruta: '/repos/a/b/commits/abc/statuses', consulta: { per_page: '100' } });
+  });
+
+  // El riesgo y el tamaño salen de los archivos, y de las revisiones quién aprueba.
+  test('leerArchivosPr y leerRevisiones los leen todos', async () => {
+    const archivos = con(u => [{ filename: `f${pagina(u)}`, previous_filename: 'antes', additions: 1, deletions: 0 }]);
+    expect(await archivos.cliente.leerArchivosPr(12)).toMatchObject([1, 2, 3].map(n => ({ ruta: `f${n}`, rutaAnterior: 'antes' })));
+    expect(archivos.peticiones[0]).toMatchObject({ ruta: '/repos/a/b/pulls/12/files', consulta: { per_page: '100' } });
+    const revisiones = con(u => [{ user: { login: 'ana' }, state: 'APPROVED', commit_id: `c${pagina(u)}`, submitted_at: '2026-01-01T00:00:00Z' }]);
+    expect((await revisiones.cliente.leerRevisiones(12)).map(r => r.sha)).toEqual(['c1', 'c2', 'c3']);
+  });
 });

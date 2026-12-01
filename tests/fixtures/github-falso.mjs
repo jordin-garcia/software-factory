@@ -3,6 +3,8 @@
 // en cada cambio. Los cuatro primeros son del issue 7. `issues` son los demás, por número, y `fallar`, cuántas veces falla cada petición.
 // Para el revisor: `pr` es el PR abierto { numero, sha }, `archivos` son los de main, `puesta` es cuándo se puso la etiqueta del 7,
 // y en `estados` se guardan los estados de commit que se publican. Los comentarios del PR van en el issue con su número.
+// Para la puerta: `pr` lleva además { rama, repo, autor, archivos, total }, `revisiones` son las suyas y `checks`, los de su commit:
+// ahí se guardan los que se publican. `archivosRama` son los de su commit, y `cambiosBase`, cuándo cambió de base; `fusionado`, si su PR se fusionó. `peticiones` son todas las que se hicieron, en orden.
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const ruta = process.env.FALSO_ESTADO;
@@ -12,6 +14,9 @@ estado.fallar ??= {};
 estado.estados ??= [];
 estado.archivos ??= {};
 estado.puesta ??= '2026-01-01T00:00:00Z';
+estado.revisiones ??= [];
+estado.checks ??= [];
+estado.peticiones ??= [];
 const guardar = () => writeFileSync(ruta, JSON.stringify(estado));
 const json = (status, datos) => new Response(JSON.stringify(datos), { status, headers: { 'content-type': 'application/json' } });
 
@@ -27,12 +32,31 @@ const objeto = n => (n === '7' ? estado : estado.issues[n]);
 function responder(peticion, cuerpo, consulta) {
   const { pr } = estado;
   // Como GitHub: sin los filtros llegarían también los PR de otras ramas y los cerrados.
+  if (peticion === 'GET /repos/a/b/pulls' && !consulta.has('head')) {
+    const abierto = { number: pr?.numero, head: { ref: pr?.rama, sha: pr?.sha, repo: { full_name: pr?.repo ?? 'a/b' } }, base: { ref: 'main' }, user: { login: pr?.autor ?? APP } };
+    return json(200, [{ number: 99, head: { ref: 'otra', sha: 'f'.repeat(40), repo: null }, base: { ref: 'main' }, user: null }, ...(pr?.rama ? [abierto] : [])]);
+  }
+  if (pr?.archivos && peticion === `GET /repos/a/b/pulls/${pr.numero}/files`) return json(200, pr.archivos);
+  if (pr?.rama && peticion === `GET /repos/a/b/pulls/${pr.numero}/reviews`) {
+    return json(200, estado.revisiones.map(r => ({ user: { login: r.autor }, state: r.estado, commit_id: r.sha, submitted_at: r.fecha })));
+  }
+  const pulls = /^GET \/repos\/a\/b\/commits\/([0-9a-f]{40})\/pulls$/.exec(peticion);
+  if (pulls) return json(200, [{ merged_at: estado.fusionado ? '2026-01-01T00:00:00Z' : null, head: { sha: pulls[1] }, base: { ref: 'main' } }]);
+  const deCommit = /^GET \/repos\/a\/b\/commits\/([0-9a-f]{40})\/(check-runs|statuses)$/.exec(peticion);
+  if (deCommit && deCommit[2] === 'check-runs') return json(200, { total_count: estado.checks.length, check_runs: estado.checks.filter(c => c.head_sha === deCommit[1]) });
+  if (deCommit) {
+    return json(200, estado.estados.filter(e => e.sha === deCommit[1]).map((e, i) => ({ id: i + 1, context: e.contexto, state: e.estado, creator: { login: APP } })).reverse());
+  }
+  if (peticion === 'POST /repos/a/b/check-runs') {
+    estado.checks.push({ id: 1000 + estado.checks.length, conclusion: null, ...cuerpo, app: { id: estado.appId ?? 99 }, check_suite: { id: 5 } });
+    return json(201, {});
+  }
   if (peticion === 'GET /repos/a/b/pulls') {
     const suyo = consulta.get('head') === 'a:factory/tarea-7' && consulta.get('state') === 'open';
     if (!suyo) return json(200, [{ number: 99, head: { sha: 'f'.repeat(40) }, base: { ref: 'main' } }]);
     return json(200, pr ? [{ number: pr.numero, head: { sha: pr.sha } }] : []);
   }
-  if (pr && peticion === `GET /repos/a/b/pulls/${pr.numero}`) return json(200, { number: pr.numero, state: 'open', head: { sha: pr.sha }, base: { ref: 'main' } });
+  if (pr && peticion === `GET /repos/a/b/pulls/${pr.numero}`) return json(200, { number: pr.numero, state: 'open', head: { sha: pr.sha }, base: { ref: 'main' }, changed_files: pr.total ?? pr.archivos?.length });
   if (pr && [`GET /repos/a/b/pulls/${pr.numero}/reviews`, `GET /repos/a/b/pulls/${pr.numero}/comments`].includes(peticion)) return json(200, []);
   if (peticion === 'GET /repos/a/b/issues/7/events') {
     return json(200, estado.etiquetas.map(name => ({ event: 'labeled', label: { name }, created_at: estado.puesta, actor: { login: estado.actor ?? 'ana' } })));
@@ -42,12 +66,16 @@ function responder(peticion, cuerpo, consulta) {
     estado.estados.push({ sha: commit[1], contexto: cuerpo.context, estado: cuerpo.state, descripcion: cuerpo.description });
     return json(201, {});
   }
-  const archivo = /^GET \/repos\/a\/b\/contents\/(.+)$/.exec(peticion);
-  if (archivo && estado.archivos[decodeURIComponent(archivo[1])] !== undefined) {
-    return json(200, { type: 'file', content: Buffer.from(estado.archivos[decodeURIComponent(archivo[1])]).toString('base64') });
+  if (pr && peticion === `GET /repos/a/b/issues/${pr.numero}/events`) {
+    return json(200, (estado.cambiosBase ?? []).map(created_at => ({ event: 'base_ref_changed', created_at })));
   }
+  const archivo = /^GET \/repos\/a\/b\/contents\/(.+)$/.exec(peticion);
+  // La rama del PR tiene los suyos: los de main no se leen de ella.
+  const deMain = ['main', 'refs/heads/main'].includes(consulta.get('ref'));
+  const contenido = archivo && (deMain ? estado.archivos : estado.archivosRama ?? {})[decodeURIComponent(archivo[1])];
+  if (typeof contenido === 'string') return json(200, { type: 'file', content: Buffer.from(contenido).toString('base64') });
   const permiso = /^GET \/repos\/a\/b\/collaborators\/([^/]+)\/permission$/.exec(peticion);
-  if (permiso) return json(200, { permission: permiso[1] === 'ana' ? 'write' : 'read' });
+  if (permiso) return json(200, { permission: permiso[1].toLowerCase() === 'ana' ? 'write' : 'read' });
   if (peticion === 'GET /repos/a/b/issues') return json(200, ['7', ...Object.keys(estado.issues)].map(issue));
   if (peticion === 'POST /repos/a/b/issues') {
     const n = Math.max(7, ...Object.keys(estado.issues).map(Number)) + 1;
@@ -75,6 +103,7 @@ function responder(peticion, cuerpo, consulta) {
 globalThis.fetch = async (entrada, opciones = {}) => {
   const { pathname, searchParams } = new URL(typeof entrada === 'string' ? entrada : entrada.url);
   const peticion = `${opciones.method ?? 'GET'} ${pathname}`;
+  estado.peticiones.push(peticion);
   const falla = peticion === 'PUT /repos/a/b/issues/7/labels' && estado.fallarEtiquetas-- > 0;
   if (falla || estado.fallar[peticion]-- > 0) {
     guardar();
@@ -82,5 +111,6 @@ globalThis.fetch = async (entrada, opciones = {}) => {
   }
   const respuesta = responder(peticion, opciones.body ? JSON.parse(opciones.body) : null, searchParams);
   guardar();
-  return respuesta;
+  // Octokit pagina los checks a partir de la URL de la respuesta.
+  return Object.defineProperty(respuesta, 'url', { value: typeof entrada === 'string' ? entrada : entrada.url });
 };

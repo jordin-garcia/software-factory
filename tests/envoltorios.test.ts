@@ -378,3 +378,192 @@ describe('el revisor', { timeout: 120_000 }, () => {
     expect(existsSync(join(dir, 'externo.json'))).toBe(false);
   });
 });
+
+describe('puerta', { timeout: 90_000 }, () => {
+  const SHA = 'a'.repeat(40);
+  const OTRO = 'b'.repeat(40);
+  const ESPERANDO = 'factory:esperando-aprobacion';
+  const CAMBIOS = 'factory:cambios-pedidos';
+  const verde = (name: string, id: number) =>
+    ({ id, name, head_sha: SHA, status: 'completed', conclusion: 'success', app: { id: 15368 }, check_suite: { id: 1 }, output: { title: null } });
+  const CI = ['tipos', 'lint', 'tests', 'e2e', 'estatico', 'secretos'];
+  const archivos = { '.factory/config.json': '{"rutasSensibles":["src/privado/**"],"maxLineasDiff":10}', '.factory/aprobadoras.txt': '# Personas\nAna\n' };
+  const pr = { numero: 12, sha: SHA, rama: 'factory/tarea-7', archivos: [{ filename: 'src/TEXTO_AGENTE.ts', additions: 3, deletions: 1 }] };
+  const aprueba = { autor: 'ana', estado: 'APPROVED', sha: SHA, fecha: '2026-01-01T00:00:00Z' };
+  const pide = { ...aprueba, estado: 'CHANGES_REQUESTED', fecha: '2026-01-02T00:00:00Z' };
+
+  interface Puerta {
+    sha?: string; delegada?: string; entorno?: Record<string, string | undefined>; args?: string[];
+    estado?: Record<string, unknown>;
+  }
+  interface Check { name: string; head_sha: string; status: string; conclusion: string | null; output: { title: string; summary: string } }
+
+  function puerta(p: Puerta = {}) {
+    const estado = join(dir, 'estado.json');
+    const resumen = join(dir, 'resumen.json');
+    const salidas = join(dir, 'salidas');
+    rmSync(resumen, { force: true });
+    writeFileSync(salidas, '');
+    writeFileSync(estado, JSON.stringify({
+      etiquetas: [ESPERANDO], abierto: true, comentarios: [], archivos, pr, checks: CI.map(verde), revisiones: [], autor: 'ana',
+      estados: [{ sha: SHA, contexto: 'factory/revisor', estado: 'success', descripcion: '' }], ...p.estado,
+    }));
+    const r = spawnSync(process.execPath, [
+      '--import', 'tsx', '--import', pathToFileURL('tests/fixtures/github-falso.mjs').href, 'scripts/cli/puerta.ts', '--sha', p.sha ?? SHA, '--resumen', resumen, ...(p.args ?? []),
+    ], {
+      encoding: 'utf8', timeout: 60_000,
+      env: {
+        ...process.env, FALSO_ESTADO: estado, GH_TOKEN: 'x', GITHUB_REPOSITORY: 'a/b', GITHUB_RUN_ID: '1', GITHUB_RUN_ATTEMPT: '2', GITHUB_OUTPUT: salidas,
+        FACTORY_APP_LOGIN: APP, FACTORY_APP_ID: '99', FACTORY_APROBACION_DELEGADA: p.delegada ?? 'false', CLAUDE_CODE_OAUTH_TOKEN: undefined, ...p.entorno,
+      },
+    });
+    const final = JSON.parse(readFileSync(estado, 'utf8')) as { checks: Check[]; etiquetas: string[]; comentarios: string[]; peticiones?: string[] };
+    const publicados = final.checks.slice(((p.estado?.checks as unknown[] | undefined) ?? CI).length);
+    const ultimo = (n: string) => publicados.filter(c => c.name === n).at(-1) ?? null;
+    return {
+      codigo: r.status, salida: r.stdout + r.stderr, publicados, aprobacion: ultimo('factory/aprobacion'), clasificador: ultimo('factory/clasificador'),
+      etiquetas: final.etiquetas, comentarios: final.comentarios, peticiones: final.peticiones ?? [], salidas: readFileSync(salidas, 'utf8'),
+      resumen: existsSync(resumen) ? JSON.parse(readFileSync(resumen, 'utf8')) : null,
+      success: publicados.some(c => c.name === 'factory/aprobacion' && c.conclusion === 'success'),
+    };
+  }
+
+  test('sin aprobación queda pendiente y no registra nada', () => {
+    const r = puerta();
+    expect(r).toMatchObject({ codigo: 0, salidas: 'registrar=false\n', resumen: null, etiquetas: [ESPERANDO], comentarios: [] });
+    expect(r.publicados.map(c => [c.name, c.head_sha, c.status, c.conclusion])).toEqual([
+      ['factory/aprobacion', SHA, 'in_progress', null], ['factory/clasificador', SHA, 'completed', 'success'],
+    ]);
+  });
+
+  test('aprobada por una persona: pasa, y se registra', () => {
+    const r = puerta({ estado: { revisiones: [aprueba] } });
+    expect(r).toMatchObject({ codigo: 0, salidas: 'registrar=true\n', etiquetas: [ESPERANDO] });
+    expect(r.publicados.map(c => [c.name, c.conclusion])).toEqual([['factory/clasificador', 'success'], ['factory/aprobacion', 'success']]);
+    expect(r.resumen).toMatchObject({
+      tipo: 'tarea', rol: 'puerta', modelo: null, resultado: 'termino', estadoResultante: ESPERANDO, issue: 7, turnos: 0, costoEstimadoUsd: null,
+      proyecto: 'a/b', urlEjecucion: 'https://github.com/a/b/actions/runs/1/attempts/2', datos: { riesgo: 'bajo', via: 'humana', cambiosPedidosPor: null },
+    });
+    expect(Date.parse(r.resumen.inicio)).toBeLessThan(Date.parse(r.resumen.fin));
+  });
+
+  test('la de otro commit no pasa', () => expect(puerta({ estado: { revisiones: [{ ...aprueba, sha: OTRO }] } })).toMatchObject({ codigo: 0, success: false }));
+
+  test('si piden cambios, la tarea vuelve al implementador y se registra', () => {
+    const r = puerta({ estado: { revisiones: [aprueba, pide] } });
+    expect(r).toMatchObject({ codigo: 0, success: false, salidas: 'registrar=true\n', etiquetas: [CAMBIOS] });
+    expect(r.comentarios).toHaveLength(1);
+    expect(r.comentarios[0]).toContain('origen=persona');
+    expect(r.resumen).toMatchObject({ estadoResultante: CAMBIOS, datos: { riesgo: 'bajo', via: null, cambiosPedidosPor: 'Ana' } });
+  });
+
+  // El esquema del registro es el que decide si la entrada entra en factory-datos.
+  test('el resumen cumple el esquema del registro', async () => {
+    const { Ajv } = await import('ajv');
+    const validar = new Ajv().compile(JSON.parse(readFileSync('esquemas/resumen-ejecucion.schema.json', 'utf8')));
+    expect(validar(puerta({ estado: { revisiones: [aprueba] } }).resumen)).toBe(true);
+  });
+
+  describe('la aprobación delegada', () => {
+    test('con «true» y todo en verde pasa', () =>
+      expect(puerta({ delegada: 'true' })).toMatchObject({ codigo: 0, success: true, resumen: { datos: { riesgo: 'bajo', via: 'delegada' } } }));
+    test.each(['false', '', 'TRUE', '1', 'si'])('con %j está desactivada', delegada =>
+      expect(puerta({ delegada })).toMatchObject({ codigo: 0, success: false, aprobacion: { status: 'in_progress' } }));
+    test('si no se dice nada está desactivada', () => 
+      expect(puerta({ entorno: { FACTORY_APROBACION_DELEGADA: undefined } })).toMatchObject({ codigo: 0, success: false, aprobacion: { status: 'in_progress' } }));
+    test.each([
+      ['falta un check', { checks: CI.slice(1).map(verde) }], ['un check es de otra aplicación', { checks: CI.map(verde).map(c => (c.name === 'tests' ? { ...c, app: { id: 99 } } : c)) }],
+      ['no hay veredicto', { estados: [] }], ['la tarea no espera aprobación', { etiquetas: ['factory:en-revision'] }],
+      ['toca una ruta sensible del proyecto', { pr: { ...pr, archivos: [{ filename: 'src/b.ts', previous_filename: 'src/privado/b.ts', additions: 0, deletions: 0 }] } }],
+      ['toca una ruta sensible de siempre', { pr: { ...pr, archivos: [{ filename: 'package.json', additions: 1, deletions: 0 }] } }],
+    ] as [string, Record<string, unknown>][])('si %s no pasa', (_, estado) => expect(puerta({ delegada: 'true', estado })).toMatchObject({ codigo: 0, success: false }));
+  });
+
+  test('el PR que actualiza el despachador lo aprueba una persona', () => {
+    const ruta = '.github/workflows/factory.yml';
+    const yml = (sha: string) => `uses: x/.github/workflows/despachador.yml@${sha}\nversion_factory: ${sha}\n`;
+    const estado = {
+      pr: { ...pr, rama: 'factory/despachador-0a1b2c3', archivos: [{ filename: ruta, additions: 2, deletions: 2 }] },
+      archivos: { ...archivos, [ruta]: yml(OTRO) }, archivosRama: { [ruta]: yml(`0a1b2c3${'d'.repeat(33)}`) },
+    };
+    expect(puerta({ estado: { ...estado, revisiones: [aprueba] } })).toMatchObject({ codigo: 0, success: true, salidas: 'registrar=false\n', resumen: null });
+    expect(puerta({ estado: { ...estado, archivosRama: { [ruta]: `${yml(`0a1b2c3${'d'.repeat(33)}`)}x` }, revisiones: [aprueba] } })).toMatchObject({ codigo: 0, success: false, aprobacion: { conclusion: 'failure' } });
+    expect(puerta({ delegada: 'true', estado })).toMatchObject({ success: false, aprobacion: { status: 'in_progress' } });
+  });
+
+  test.each([
+    ['de un fork', { repo: 'x/b' }], ['de otra rama', { rama: 'arreglo' }], ['de otro commit', { sha: OTRO }],
+  ])('un PR %s no es asunto suyo', (_, cambio) =>
+    expect(puerta({ estado: { pr: { ...pr, ...cambio }, revisiones: [aprueba] } })).toMatchObject({ codigo: 0, publicados: [], salidas: 'registrar=false\n', resumen: null }));
+
+  test.each(['ana', 'eva'])('el que abrió %s no pasa', autor => expect(puerta({ estado: { pr: { ...pr, autor }, revisiones: [aprueba] } })).toMatchObject({ codigo: 0, success: false, aprobacion: { status: 'in_progress' } }));
+
+  test.each(['.factory/config.json', '.factory/aprobadoras.txt'])('sin %s en main no pasa', ruta => {
+    const r = puerta({ delegada: 'true', estado: { revisiones: [aprueba], archivos: Object.fromEntries(Object.entries(archivos).filter(([n]) => n !== ruta)) } });
+    expect(r).toMatchObject({ codigo: 0, success: false, aprobacion: { conclusion: 'failure' } });
+  });
+
+  test('si no se sabe el diff entero no pasa', () =>
+    expect(puerta({ estado: { pr: { ...pr, total: 2 }, revisiones: [aprueba] } })).toMatchObject({ success: false, aprobacion: { conclusion: 'failure' }, clasificador: { conclusion: 'failure' } }));
+
+  // Todo lo que escribe son checks y, si piden cambios, la tarea.
+  test('no escribe nada más', () => {
+    const escrituras = (r: ReturnType<typeof puerta>) => r.peticiones.filter(p => !p.startsWith('GET '));
+    expect(escrituras(puerta({ estado: { revisiones: [aprueba] } }))).toEqual(Array(2).fill('POST /repos/a/b/check-runs'));
+    expect(escrituras(puerta({ estado: { revisiones: [pide] } }))).toEqual([
+      'POST /repos/a/b/check-runs', 'POST /repos/a/b/check-runs', 'PUT /repos/a/b/issues/7/labels', 'POST /repos/a/b/issues/7/comments',
+    ]);
+  });
+
+  test.each([
+    ['listar los PR', { 'GET /repos/a/b/pulls': 9 }], ['leer el PR', { 'GET /repos/a/b/pulls/12': 9 }], ['leer las revisiones', { 'GET /repos/a/b/pulls/12/reviews': 9 }],
+    ['leer los archivos', { 'GET /repos/a/b/pulls/12/files': 9 }], ['leer la configuración', { 'GET /repos/a/b/contents/.factory%2Fconfig.json': 9 }],
+    ['leer el issue', { 'GET /repos/a/b/issues/7': 9 }], ['publicar el primer check', { 'POST /repos/a/b/check-runs': 1 }],
+  ] as [string, Record<string, number>][])('si falla al %s, termina mal y no queda ningún success', (_, fallar) => {
+    const r = puerta({ estado: { revisiones: [aprueba], fallar } });
+    expect(r).toMatchObject({ codigo: 1, success: false, resumen: null, aprobacion: { status: 'in_progress', conclusion: null } });
+    expect(r.salidas).not.toContain('registrar=true');
+  });
+
+  test('si falla al cambiar la tarea, termina mal y no registra un cambio que no hubo', () => {
+    const r = puerta({ estado: { revisiones: [pide], fallarEtiquetas: 1 } });
+    expect(r).toMatchObject({ codigo: 1, success: false, etiquetas: [ESPERANDO], resumen: null, aprobacion: { status: 'in_progress' } });
+    expect(r.salida).toContain('prohibido');
+  });
+
+  test('una aprobación anterior a un cambio de base no pasa', () =>
+    expect(puerta({ estado: { revisiones: [aprueba], cambiosBase: ['2026-01-01T00:00:01Z'] } })).toMatchObject({ codigo: 0, success: false, aprobacion: { status: 'in_progress' } }));
+
+  test('si una lectura falla una vez, se repite', () =>
+    expect(puerta({ estado: { revisiones: [aprueba], fallar: { 'GET /repos/a/b/pulls/12/reviews': 1 } } })).toMatchObject({ codigo: 0, success: true }));
+
+  test('si el PR se fusionó, no toca su success', () => {
+    const previo = { ...verde('factory/aprobacion', 500), app: { id: 99 } };
+    expect(puerta({ estado: { pr: { ...pr, repo: 'x/b' }, checks: [...CI.map(verde), previo], fusionado: true } })).toMatchObject({ codigo: 0, publicados: [] });
+  });
+
+  test('si el PR ya no está abierto, tapa el success de antes', () => {
+    const previo = { ...verde('factory/aprobacion', 500), app: { id: 99 } };
+    const r = puerta({ estado: { pr: { ...pr, repo: 'x/b' }, checks: [...CI.map(verde), previo] } });
+    expect(r).toMatchObject({ codigo: 0, success: false, aprobacion: { status: 'in_progress', head_sha: SHA }, salidas: 'registrar=false\n' });
+  });
+
+  test.each([['FACTORY_APP_LOGIN', undefined], ['FACTORY_APP_LOGIN', 'ana'], ['FACTORY_APP_ID', undefined], ['FACTORY_APP_ID', 'x'], ['FACTORY_APP_ID', '15368'], ['FACTORY_APP_ID', '']])(
+    'con %s=%j no aprueba y retira lo que hubiera', (nombre, valor) => {
+      const r = puerta({ estado: { revisiones: [aprueba] }, entorno: { [nombre]: valor } });
+      expect(r).toMatchObject({ codigo: 1, success: false, aprobacion: { status: 'in_progress' }, resumen: null });
+    });
+
+  test.each(['', 'main', 'A'.repeat(40), `${SHA}0`])('con el commit %j no hace nada', sha => {
+    const r = puerta({ sha, estado: { revisiones: [aprueba] } });
+    expect(r).toMatchObject({ codigo: 1, publicados: [], peticiones: [], resumen: null });
+    expect(r.salida).toMatch(/El commit no es válido|Faltan argumentos/);
+  });
+
+  test.each([[{}], [{ revisiones: [aprueba] }], [{ revisiones: [pide] }], [{ fallar: { 'GET /repos/a/b/pulls/12/reviews': 9 } }]])('el registro del flujo no lleva texto del PR ni el token: %j', estado => {
+    const { salida } = puerta({ estado, entorno: { GH_TOKEN: 'TOKEN_SECRETO' } });
+    expect(salida).toMatch(/PR #12|prohibido/);
+    expect(salida).not.toMatch(/TEXTO_AGENTE|TOKEN_SECRETO/);
+    expect(salida).not.toMatch(/\bana\b/i);
+  });
+});

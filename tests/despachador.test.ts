@@ -35,8 +35,12 @@ const PARES = [
 const CREAR = 'crear-tareas';
 /** Consultivo y sin agente: tampoco gasta cupo. */
 const EXTERNO = 'revisar-externo';
-/** Los trabajos que cambian el issue y dejan un resumen. */
-const PUBLICACIONES = [...PARES.map(p => p.publicar), CREAR];
+/** Decide si un PR se puede fusionar. Determinista, sin agente, y es lo único que arranca con un evento que no es de un issue. */
+const PUERTA = 'puerta';
+/** Los trabajos que responden a una etiqueta y dejan siempre un resumen. */
+const DE_ISSUES = [...PARES.map(p => p.publicar), CREAR];
+/** Los que dejan un resumen. El de la puerta, solo si hay algo que registrar. */
+const PUBLICACIONES = [...DE_ISSUES, PUERTA];
 const ESTADOS = [...ETIQUETAS.map(e => e.nombre), 'bug'];
 
 type Resultado = 'success' | 'failure' | 'cancelled' | 'skipped';
@@ -46,21 +50,35 @@ interface Contexto {
   cancelado?: boolean;
   /** La salida `externo` de la guardia. */
   externo?: string;
+  /** La salida `registrar` de la puerta. */
+  registrar?: string;
+  /** El resto del evento: el PR, el run o el estado. */
+  datos?: Record<string, unknown>;
 }
 
 /** Evalúa un `if` de los flujos. Sin función de estado, GitHub añade success(): que no falle ni se salte nada de lo que necesita. */
 function corre(condicion: string | undefined, c: Contexto): boolean {
-  const needs = Object.fromEntries(Object.entries(c.needs ?? {}).map(([n, result]) => [n, { result, outputs: { accion: c.accion ?? '', externo: c.externo ?? '' } }]));
+  const needs = Object.fromEntries(Object.entries(c.needs ?? {}).map(([n, result]) => [n, { result, outputs: { accion: c.accion ?? '', externo: c.externo ?? '', registrar: c.registrar ?? '' } }]));
   const steps = Object.fromEntries(Object.entries(c.pasos ?? {}).map(([n, outputs]) => [n, { outputs }]));
-  const github = { event_name: c.evento ?? 'issues', event: { label: { name: c.etiqueta ?? '' } } };
-  const js = (condicion ?? 'success()').replace(/\b(needs|steps)\.([\w-]+)/g, '$1["$2"]');
+  const github = { event_name: c.evento ?? 'issues', repository: 'a/b', event: { label: { name: c.etiqueta ?? '' }, ...c.datos } };
+  // Como GitHub: lo que no existe vale null, y pedirle algo también.
+  const js = (condicion ?? 'success()').replace(/\b(needs|steps)\.([\w-]+)/g, '$1["$2"]').replace(/\bgithub\.[\w.]+/g, ruta => ruta.replaceAll('.', '?.'));
   const exito = Object.values(c.needs ?? {}).every(r => r === 'success');
-  const valor = new Function('needs', 'steps', 'github', 'always', 'success', 'cancelled', `return Boolean(${js})`)(
-    needs, steps, github, () => true, () => exito, () => c.cancelado ?? false) as boolean;
+  const valor = new Function('needs', 'steps', 'github', 'always', 'success', 'cancelled', 'startsWith', `return Boolean(${js})`)(
+    needs, steps, github, () => true, () => exito, () => c.cancelado ?? false,
+    (texto: unknown, prefijo: string) => String(texto ?? '').toLowerCase().startsWith(prefijo.toLowerCase())) as boolean;
   return /\b(always|success|failure|cancelled)\(\)/.test(condicion ?? '') ? valor : exito && valor;
 }
 
 const necesita = (t: Trabajo) => [t.needs ?? []].flat();
+
+const PR = { head: { ref: 'factory/tarea-7', sha: 'abc', repo: { full_name: 'a/b' } } };
+const RUN = { head_branch: 'factory/tarea-7', head_sha: 'abc', event: 'pull_request', head_repository: { full_name: 'a/b' } };
+/** Un evento de cada clase a los que responde la puerta. */
+const DATOS_PUERTA: Record<string, Record<string, unknown>> = {
+  pull_request_target: { action: 'synchronize', pull_request: PR }, pull_request_review: { action: 'submitted', pull_request: PR },
+  workflow_run: { action: 'completed', workflow_run: RUN }, status: { context: 'factory/revisor', sha: 'abc' },
+};
 
 describe('trabajos del despachador', () => {
   test('el flujo solo lee y ningún trabajo lo amplía', () => {
@@ -71,17 +89,20 @@ describe('trabajos del despachador', () => {
   test('están los trabajos del plan', () =>
     expect(Object.keys(despachador.jobs).toSorted()).toEqual(
       [
-        'crear-tareas', 'guardia', 'implementar-agente', 'implementar-publicar', 'planificar-agente', 'planificar-publicar', 'registrar',
+        'crear-tareas', 'guardia', 'implementar-agente', 'implementar-publicar', 'planificar-agente', 'planificar-publicar', 'puerta', 'registrar',
         'revisar-agente', 'revisar-externo', 'revisar-publicar',
       ]));
 
-  // Publicar factory/revisor dispara el evento status, y comentar o fusionar, otros.
-  test.each(['status', 'pull_request_target', 'pull_request_review', 'workflow_run', 'schedule'])('el evento %s no lanza ningún trabajo', evento => {
-    expect(corre(despachador.jobs.guardia.if, { evento })).toBe(false);
-    for (const [nombre, t] of trabajos.filter(([n]) => n !== 'guardia')) {
+  // Publicar factory/revisor dispara el evento status, y comentar o fusionar, otros. Solo llegan a la puerta, y no a todos responde.
+  test.each([...Object.keys(DATOS_PUERTA), 'schedule', 'check_run', 'check_suite', 'push', 'pull_request'])('el evento %s no lanza nada que no sea la puerta', evento => {
+    const datos = DATOS_PUERTA[evento];
+    for (const [nombre, t] of trabajos) {
       const needs = Object.fromEntries(necesita(t).map(n => [n, 'skipped'] as [string, Resultado]));
-      expect([nombre, corre(t.if, { evento, needs })]).toEqual([nombre, false]);
+      expect([nombre, corre(t.if, { evento, datos, needs })]).toEqual([nombre, nombre === PUERTA && datos !== undefined]);
     }
+  });
+  test('y sin los datos que espera la puerta, no lanzan nada', () => {
+    for (const evento of Object.keys(DATOS_PUERTA)) expect(corre(despachador.jobs[PUERTA].if, { evento })).toBe(false);
   });
 
   // Los PR no llegan a estos trabajos: ni de un fork ni del propio repositorio.
@@ -530,17 +551,131 @@ test.each(['factory:pendiente', 'factory:en-curso'])('%s no lanza ningún trabaj
   }
 });
 
+describe('puerta', () => {
+  const t = despachador.jobs[PUERTA];
+  const con = (evento: string, cambio: Record<string, unknown> = {}) => corre(t.if, { evento, datos: { ...DATOS_PUERTA[evento], ...cambio } });
+  const deRama = (ref: string) => ({ pull_request: { head: { ...PR.head, ref } } });
+
+  test('no espera a ningún trabajo: ni a la guardia ni a un agente', () => expect(necesita(t)).toEqual([]));
+
+  describe.each(['pull_request_target', 'pull_request_review'])('%s', evento => {
+    test.each(['factory/tarea-7', 'factory/despachador-0a1b2c3'])('responde a la rama %s', ref => expect(con(evento, deRama(ref))).toBe(true));
+    test.each(['main', 'arreglo', 'x/factory/tarea-7', 'factory/claude-code-2.1.332', 'factory/tarea', ''])('no responde a la rama %j', ref => expect(con(evento, deRama(ref))).toBe(false));
+    test.each(['x/b', ''])('no responde a un PR del repositorio %j', full_name =>
+      expect(con(evento, { pull_request: { head: { ...PR.head, repo: { full_name } } } })).toBe(false));
+    test('ni al de un fork que ya no existe', () => expect(con(evento, { pull_request: { head: { ...PR.head, repo: null } } })).toBe(false));
+  });
+
+  // Lo que pasa al cerrarse es de la Tarea 17.
+  test.each([['opened', true], ['reopened', true], ['synchronize', true], ['closed', false]])('un PR %s: %s', (action, esperado) =>
+    expect(con('pull_request_target', { action })).toBe(esperado));
+  test('un PR editado, solo si cambió de base', () => {
+    expect(con('pull_request_target', { action: 'edited', changes: { base: { ref: { from: 'otra' } } } })).toBe(true);
+    expect(con('pull_request_target', { action: 'edited', changes: { title: { from: 'x' } } })).toBe(false);
+  });
+  test.each(['submitted', 'dismissed'])('una revisión %s: sí', action => expect(con('pull_request_review', { action })).toBe(true));
+
+  describe('workflow_run', () => {
+    const run = (cambio: object) => con('workflow_run', { workflow_run: { ...RUN, ...cambio } });
+    test.each(['factory/tarea-7', 'factory/despachador-0a1b2c3'])('responde a la rama %s', head_branch => expect(run({ head_branch })).toBe(true));
+    test.each(['main', 'x/factory/tarea-7', null])('no responde a la rama %j', head_branch => expect(run({ head_branch })).toBe(false));
+    test('no responde a un fork', () => expect(run({ head_repository: { full_name: 'x/b' } })).toBe(false));
+    // La lista de PR del run puede venir vacía: no se usa.
+    test('no depende de que el run diga de qué PR es', () => expect(run({ pull_requests: [] })).toBe(true));
+    test('el ci de un push no es de un PR', () => expect(run({ event: 'push' })).toBe(false));
+  });
+
+  test.each([['factory/revisor', true], ['factory/otro', false], ['ci', false], ['', false]])('un estado de commit %j: %s', (context, esperado) =>
+    expect(con('status', { context })).toBe(esperado));
+
+  // Ni una etiqueta ni lo que la propia puerta publica (check_run) la lanzan: no puede llamarse a sí misma.
+  test('ninguna etiqueta la lanza', () => {
+    for (const etiqueta of ESTADOS) expect(corre(t.if, { etiqueta, accion: 'ejecutar' })).toBe(false);
+  });
+  test('el factory.yml de los proyectos no escucha los checks que publica', () =>
+    expect(Object.keys((parse(readFileSync('plantillas/web-estatica/.github/workflows/factory.yml', 'utf8')) as { on: object }).on)
+      .filter(e => e.startsWith('check_'))).toEqual([]));
+
+  // pull_request_target con un checkout de la rama ejecutaría, con secretos, lo que escribió otro.
+  test('no clona, instala ni ejecuta nada del PR: solo la factory, en el commit fijado', () => {
+    const clones = t.steps.filter(s => s.uses?.startsWith('actions/checkout@'));
+    expect(clones.map(s => s.with)).toEqual([{
+      repository: 'jordin-garcia/software-factory', ref: '${{ inputs.version_factory }}', path: '.factory-src', 'persist-credentials': false,
+    }]);
+    expect(t.steps.flatMap(s => s.run ?? [])).toEqual(['npm ci', 'npx tsx scripts/cli/puerta.ts --sha "$SHA" --resumen "$RUNNER_TEMP/resumen.json"']);
+    for (const s of t.steps.filter(x => x.run)) expect(s['working-directory']).toBe('.factory-src');
+    expect(t.steps.flatMap(s => s.uses?.split('@')[0] ?? [])).toEqual([
+      'actions/checkout', 'actions/setup-node', 'actions/create-github-app-token', 'actions/upload-artifact',
+    ]);
+  });
+
+  test('ningún trabajo que reciba la clave de la aplicación clona la rama de un PR', () => {
+    for (const [, trabajo] of trabajos.filter(([, x]) => texto(x).includes('FACTORY_APP_PRIVATE_KEY'))) {
+      for (const s of trabajo.steps.filter(x => x.uses?.startsWith('actions/checkout@'))) {
+        expect(s.with).toMatchObject({ repository: 'jordin-garcia/software-factory', ref: '${{ inputs.version_factory }}' });
+      }
+      expect(JSON.stringify(trabajo.steps.map(s => [s.run, s.with]))).not.toMatch(/head\.(ref|sha)|head_branch|head_sha|refs\/pull|git (clone|fetch|checkout)|gh pr checkout/);
+    }
+  });
+
+  test('no recibe el token de Claude ni usa el de Actions', () =>
+    expect(texto(t)).not.toMatch(/CLAUDE_CODE|ejecutar-rol|preparar-agente|download-artifact|GITHUB_TOKEN|github\.token|secrets\.(?!FACTORY_APP_PRIVATE_KEY)/));
+
+  // Publicar checks y pasar la tarea a cambios pedidos. No puede escribir código, aprobar un PR ni fusionarlo.
+  test('su token tiene solo lo suyo, y solo lo recibe el paso de la puerta', () => {
+    const tokens = t.steps.filter(s => s.uses?.startsWith('actions/create-github-app-token@'));
+    expect(tokens.map(s => s.with)).toEqual([{
+      'client-id': '${{ inputs.app_client_id }}', 'private-key': '${{ secrets.FACTORY_APP_PRIVATE_KEY }}',
+      'permission-checks': 'write', 'permission-contents': 'read', 'permission-issues': 'write', 'permission-metadata': 'read',
+      'permission-pull-requests': 'read', 'permission-statuses': 'read',
+    }]);
+    expect(tokens[0].id).toBe('token');
+    expect(t.env).toBeUndefined();
+    const pasos = t.steps.filter(s => s.env);
+    expect(pasos.map(s => s.env)).toEqual([{
+      GH_TOKEN: '${{ steps.token.outputs.token }}', FACTORY_APP_LOGIN: '${{ inputs.app_login }}', FACTORY_APP_ID: '${{ inputs.app_id }}',
+      FACTORY_APROBACION_DELEGADA: '${{ inputs.aprobacion_delegada }}',
+      SHA: '${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.event.sha }}',
+    }]);
+    expect(pasos[0].run).toContain('puerta.ts');
+    expect(pasos[0].id).toBe('puerta');
+  });
+
+  // Dos a la vez sobre el mismo commit podrían publicar un success después de un pendiente. Y cancelar la que está en curso podría
+  // dejarla entre dos escrituras: la que llega espera, y lee cómo está todo entonces.
+  test('espera su turno por commit, sin cancelar a la que está en curso', () =>
+    expect(t.concurrency).toEqual({
+      group: 'factory-puerta-${{ github.repository }}-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.event.sha }}',
+      'cancel-in-progress': false,
+    }));
+
+  test('solo sube el resumen si hay algo que registrar', () => {
+    const paso = t.steps.at(-1)!;
+    expect(paso.with).toEqual({ name: 'resumen', path: '${{ runner.temp }}/resumen.json', 'retention-days': 1, overwrite: true });
+    expect(paso.if).toBe("steps.puerta.outputs.registrar == 'true'");
+    expect(t.outputs).toEqual({ registrar: '${{ steps.puerta.outputs.registrar }}' });
+  });
+
+  test('si falla, se ve que falló', () => {
+    expect(t['continue-on-error']).toBeUndefined();
+    for (const s of t.steps) expect(s['continue-on-error']).toBeUndefined();
+  });
+
+  test('no tiene nada más', () => expect(Object.keys(t).toSorted()).toEqual(['concurrency', 'if', 'outputs', 'runs-on', 'steps', 'timeout-minutes']));
+});
+
 describe('quién publica', () => {
   test('son los que suben un resumen, y nadie más', () =>
     expect(trabajos.filter(([, t]) => t.steps.some(s => s.with?.name === 'resumen' && s.uses?.includes('upload-artifact'))).map(([n]) => n).toSorted())
       .toEqual(PUBLICACIONES.toSorted()));
 
-  test('cada evento lanza como mucho uno', () => {
+  test('cada etiqueta lanza como mucho uno, y nunca la puerta', () => {
     for (const etiqueta of ESTADOS) {
       const corren = PUBLICACIONES.filter(n => corre(despachador.jobs[n].if, {
         etiqueta, accion: 'ejecutar', needs: Object.fromEntries(necesita(despachador.jobs[n]).map(x => [x, 'success'] as [string, Resultado])),
       }));
       expect(corren.length).toBeLessThanOrEqual(1);
+      expect(corren).not.toContain(PUERTA);
     }
   });
 });
@@ -548,12 +683,18 @@ describe('quién publica', () => {
 describe('registrar', () => {
   const t = despachador.jobs.registrar;
   const publicaciones = PUBLICACIONES;
-  const con = (resultados: Record<string, Resultado>) =>
-    corre(t.if, { needs: { ...Object.fromEntries(publicaciones.map(n => [n, 'skipped' as const])), ...resultados } });
+  const con = (resultados: Record<string, Resultado>, resto: Contexto = {}) =>
+    corre(t.if, { needs: { ...Object.fromEntries(publicaciones.map(n => [n, 'skipped' as const])), ...resultados }, ...resto });
 
   test('espera a todos los trabajos de publicación', () => expect(necesita(t).toSorted()).toEqual(publicaciones.toSorted()));
 
-  test.each(publicaciones)('registra lo que publicó %s, también si falló', n => {
+  // La puerta corre muchas veces por PR: la rama de datos no puede llenarse de entradas iguales.
+  test.each(['success', 'failure', 'cancelled'] as const)('de la puerta, acabe en %s, solo registra lo que ella dice', resultado => {
+    expect(con({ [PUERTA]: resultado }, { registrar: 'true' })).toBe(true);
+    for (const registrar of ['false', '']) expect(con({ [PUERTA]: resultado }, { registrar })).toBe(false);
+  });
+
+  test.each(DE_ISSUES)('registra lo que publicó %s, también si falló', n => {
     expect(con({ [n]: 'success' })).toBe(true);
     expect(con({ [n]: 'failure' })).toBe(true);
   });
@@ -563,7 +704,7 @@ describe('registrar', () => {
 
   test('si no publicó nadie no hay nada que registrar', () => {
     expect(con({})).toBe(false);
-    for (const n of publicaciones) expect(con({ [n]: 'cancelled' })).toBe(false);
+    for (const n of DE_ISSUES) expect(con({ [n]: 'cancelled' })).toBe(false);
   });
 });
 

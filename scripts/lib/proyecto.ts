@@ -36,12 +36,15 @@ export function agregarAlRegistro(registro: Proyecto[], p: Proyecto): Proyecto[]
   return [...resto, existente ?? p].sort((a, b) => a.nombre.localeCompare(b.nombre));
 }
 
+/** La única aplicación de la que vale un check: la de la factory para los suyos y GitHub Actions para los de ci. */
+export const fuenteDeCheck = (nombre: string, appId: number): number => (nombre.startsWith('factory/') ? appId : ID_APP_GITHUB_ACTIONS);
+
 /** Cuerpo de PUT /repos/{owner}/{repo}/branches/main/protection. */
 export function proteccionRama(checks: string[], appId: number): object {
   return {
     required_status_checks: {
       strict: true,
-      checks: checks.map(context => ({ context, app_id: context.startsWith('factory/') ? appId : ID_APP_GITHUB_ACTIONS })),
+      checks: checks.map(context => ({ context, app_id: fuenteDeCheck(context, appId) })),
     },
     enforce_admins: true,
     required_pull_request_reviews: null,

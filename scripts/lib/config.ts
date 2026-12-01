@@ -35,3 +35,18 @@ export function leerConfigRevision(contenido: string | null): ConfigRevision {
   }
   return { maxRondas, revisorExterno };
 }
+
+// Una letra o un dígito, y después también guiones. El guion bajo lo llevan las cuentas gestionadas por una empresa.
+const LOGIN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$/;
+
+/**
+ * Las personas de `.factory/aprobadoras.txt`: una cuenta por línea, sin contar las vacías ni las que empiezan por `#`. Se lee siempre
+ * de main. Si falta, está vacía o tiene una línea que no es una cuenta de persona, lanza: no se adivina quién puede aprobar.
+ */
+export function leerAprobadoras(contenido: string | null): string[] {
+  // trim quita también el retorno de carro y la marca de orden de bytes.
+  const lineas = (contenido ?? '').split('\n').map(l => l.trim());
+  const logins = lineas.filter(l => l !== '' && !l.startsWith('#'));
+  if (logins.length === 0 || !logins.every(l => LOGIN.test(l))) throw new Error('.factory/aprobadoras.txt no es una lista válida');
+  return logins.filter((l, i) => logins.findIndex(x => x.toLowerCase() === l.toLowerCase()) === i);
+}

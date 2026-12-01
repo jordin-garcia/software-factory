@@ -2,14 +2,15 @@ name: factory
 
 # Conecta este repositorio con la factory. Toda la lógica vive en el despachador,
 # fijado al commit de la factory con el que se creó o actualizó el proyecto.
-# pull_request_target hace que este archivo se lea siempre de main, no de la rama del PR.
+# pull_request_target hace que este archivo se lea siempre de main, no de la rama del PR. Las revisiones, no: usan la fusión de prueba
+# del PR con main. Un agente no puede cambiarlo (no publica .github/), pero quien tiene escritura sí.
 on:
   issues:
     types: [labeled]
   pull_request_target:
-    types: [opened, synchronize, closed]
+    types: [opened, reopened, synchronize, edited, closed]
   pull_request_review:
-    types: [submitted]
+    types: [submitted, dismissed]
   workflow_run:
     workflows: [ci]
     types: [completed]

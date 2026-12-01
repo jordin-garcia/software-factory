@@ -1,7 +1,8 @@
 name: actualizar-despachador
 
 # Abre en cada proyecto un PR que fija su factory.yml a un commit de main de la factory.
-# Usa el token de administración porque la aplicación no tiene el permiso Workflows.
+# El token de administración crea la rama y el commit, porque la aplicación no tiene el permiso Workflows. El PR lo abre la aplicación:
+# GitHub no deja que nadie apruebe un PR propio, y así lo puede aprobar una persona.
 on:
   workflow_dispatch:
     inputs:
@@ -28,8 +29,16 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
+      - id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.FACTORY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-pull-requests: write
       - name: Abrir los PR
         env:
           SHA: ${{ inputs.sha }}
           GH_TOKEN: ${{ secrets.FACTORY_ADMIN_TOKEN }}
+          GH_TOKEN_APP: ${{ steps.token.outputs.token }}
         run: npx tsx scripts/cli/actualizar-despachador.ts --sha "${SHA:-$GITHUB_SHA}"

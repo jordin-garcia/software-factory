@@ -127,8 +127,10 @@ describe('flujos de la plantilla', () => {
     const f = leerYaml('.github/workflows/factory.yml');
     expect(Object.keys(f.on).sort()).toEqual(['issues', 'pull_request_review', 'pull_request_target', 'schedule', 'status', 'workflow_run']);
     expect(f.on.issues.types).toEqual(['labeled']);
-    expect(f.on.pull_request_target.types).toEqual(['opened', 'synchronize', 'closed']);
-    expect(f.on.pull_request_review.types).toEqual(['submitted']);
+    // Al reabrirlo o cambiarle la base, la puerta tiene que volver a mirarlo.
+    expect(f.on.pull_request_target.types).toEqual(['opened', 'reopened', 'synchronize', 'edited', 'closed']);
+    // Descartar una aprobación tiene que retirarla: si no, se fusionaría con ella.
+    expect(f.on.pull_request_review.types).toEqual(['submitted', 'dismissed']);
     expect(f.on.workflow_run).toEqual({ workflows: ['ci'], types: ['completed'] });
     expect(f.on.schedule).toEqual([{ cron: '*/30 * * * *' }]);
   });
