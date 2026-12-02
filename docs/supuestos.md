@@ -508,10 +508,14 @@ Es determinista: no lleva agente ni gasta cupo.
   - Esperó hasta que acabó el CI: **el filtro `path` funciona en vivo**.
 - **#10:** pasó a `factory:implementar` a las 04:17:36 («le toca: es la tarea 2 de 2 de #1»). Su etiqueta lanzó el implementador **solo** ([run](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/46808809280)), y eso gasta cupo. La etiqueta `factory:hecha` de la #9 solo pasó por la guardia.
 - **Registro:** en `factory-datos` quedó `ejecuciones/9/46808560033-verificador.json`, con `{rol verificador, resultado termino, estadoResultante factory:hecha, sana true, motivos []}`. Pero `duracionSeg` es 0: `conResumen` usa la hora de inicio también como fin cuando no hay ejecución de agente. Le pasa igual a `crear-tareas`.
+- **Completar la especificación:**
+  - El implementador abrió el [PR #17](https://github.com/jordin-garcia/proyecto-prueba/pull/17) de la #10 y el revisor lo aprobó.
+  - Tras la aprobación de la persona operadora, GitHub lo fusionó a las 04:46:51 (`10865a6`).
+  - `post-merge` ([run](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/46812317806)) pasó la #10 a hecha y la cerró. Como era la última tarea, pasó la #1 de `factory:en-curso` a `factory:hecha` a las 04:49:20 («todas sus tareas están hechas y verificadas») y la cerró.
 - **Estado al acabar:**
-  - la #9 y la #4 están hechas y cerradas;
-  - la #10 está en `factory:implementar`, con su implementador en marcha;
-  - la #1 sigue en `factory:en-curso`.
+  - las #1, #4, #9 y #10 están hechas y cerradas;
+  - no quedan issues ni PR abiertos;
+  - las únicas ramas son `main` y `factory-datos`.
 - **No se probó en vivo:** `main` en rojo (el aviso), los 15 minutos, el bloqueo por otro estado, la carrera con la puerta, el relanzamiento y el freno de `preparar-tarea`. Lo cubren los tests.
 
 **Pendiente para la Tarea 18.** Estados en los que el verificador deja algo atascado:
