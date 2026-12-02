@@ -423,6 +423,117 @@ La API confirma que `enforce_admins` sigue activo, con `strict` y los 8 checks.
 - **`actualizar-despachador` solo cambia el SHA:** los eventos nuevos no llegan solos a los proyectos que ya existen. En `proyecto-prueba` se añadieron a mano en el PR #13.
 - **Entradas de más en `factory-datos`.** Las entradas de la puerta en `factory-datos` anteriores a `0b92cbf` pueden contar aprobaciones que no lo eran. Ahí está la de `b031f61`.
 
+## Verificador tras el merge (Tarea 17, 2026-12-02)
+
+**Qué hace.** Cuando se fusiona en `main` el PR de una tarea, el trabajo `post-merge` del despachador:
+
+1. Pasa la tarea de `factory:esperando-aprobacion` a `factory:fusionada`.
+2. Espera al CI y al despliegue del commit fusionado y pide la página publicada.
+3. Si `main` está sana, pasa la tarea a `factory:hecha` y la cierra. Después libera la siguiente de su especificación o, si era la última, completa la especificación y la cierra.
+4. Si no está sana, abre un aviso y bloquea la tarea.
+
+Es determinista: no lleva agente ni gasta cupo.
+
+**Decisiones de la persona operadora (2026-12-01):**
+
+1. **La #4** (su PR #5 se fusionó antes de existir el verificador) **se cierra a mano.**
+2. **Aviso de que `main` no está sana:**
+   - Es un issue de la aplicación sin etiquetas, con el marcador `<!-- factory:incidencia pr=N -->` en la última línea.
+   - Para que nadie gaste cupo con él, `preparar-tarea` bloquea, antes de llamar al agente, cualquier issue de la aplicación sin marcador de tarea. Ese era el pendiente de la Tarea 15.
+3. **Si el PR se fusiona con la tarea en otro estado,** la tarea pasa a `factory:bloqueada` con el motivo, sin verificar ni liberar nada.
+   - Desde `factory:fusionada` se verifica: es un relanzamiento.
+   - Desde `factory:hecha` solo se libera la siguiente.
+   - Sin un estado de tarea del que partir (bloqueada, cerrada sin hacer, sin estado o con dos), no se toca la tarea, pero se comenta que el PR se fusionó.
+
+**Precisiones al plan:**
+
+- **No se fía de quién fusionó.** Con la fusión automática, GitHub fusiona en nombre de quien la activó: el #11 consta como fusionado por `jordin-garcia`. Lo que cuenta:
+  - la rama `factory/tarea-N` del mismo repositorio;
+  - la base `main` y un commit de 40 caracteres hexadecimales;
+  - que el PR lo abriera la aplicación;
+  - que la tarea lleve el marcador de tarea escrito por la aplicación. Una tarea escrita por una persona también vale.
+  
+  El `if` del trabajo filtra lo mismo antes de gastar un runner. Leer el PR se reintenta una vez a los 10 s.
+- **Qué se mide.** Las ejecuciones de `.github/workflows/ci.yml` y `.github/workflows/desplegar.yml` por `push` a `main` con el commit fusionado, del mismo repositorio. De cada flujo cuenta la de id más alto. La API da `path` en forma corta (comprobado en vivo).
+  - El despliegue cuenta aunque no haya `urlDespliegue`.
+  - La página se pide solo tras un despliegue en verde, y vale solo un 200.
+- **`urlDespliegue`** se lee de `.factory/config.json` en el commit fusionado. Tiene que ser `https`, sin usuario ni clave, sin espacios ni caracteres de control y sin `__`. Si no vale, `main` no se da por sana.
+- **Espera:** como mucho 15 minutos, mirando cada 30 s. Un CI o un despliegue en rojo cortan la espera. Un corte de GitHub al mirar no la para: solo falla si dura hasta el final.
+- **Carreras:**
+  - Si la tarea pasa a `factory:cambios-pedidos` mientras se fusiona, se bloquea.
+  - Si una persona la pasa a `factory:hecha` en ese momento, se cierra y se libera la siguiente.
+  - Tras la espera se relee. Si sigue leyéndose `factory:esperando-aprobacion` justo después de pasarla a fusionada, es una lectura atrasada y se relee hasta 5 veces, cada 2 s.
+- **El aviso** se reutiliza al relanzar, si hay uno abierto de la aplicación para el mismo PR. Se cierra con un comentario si después la tarea queda hecha.
+- **Instrucciones para una persona:** «deja `factory:hecha` como única etiqueta de estado» de la tarea y, **después**, «deja `factory:plan-aprobado`» en la especificación. Si era la última tarea, «deja `factory:hecha` y ciérrala».
+  - No se pide añadir etiquetas: con dos estados, la guardia bloquea la especificación y `liberar` no sabe en qué estado está la tarea.
+  - Si se hace en el otro orden, `liberar` ve la tarea que toca esperando a una persona y no hace nada.
+  - Hay un test que sigue estas instrucciones hasta `crearTareas` y llega a liberar la siguiente.
+- **Si falla:** comenta en la tarea y no la bloquea, porque relanzar con «Re-run failed jobs» sigue desde donde se quedó. Si la bloqueara, el relanzamiento ya no la tocaría.
+- **Registro:** una entrada con el rol `verificador`, solo si el PR es de una tarea de la factory. `registrar` espera también a `post-merge`.
+- **Trabajo:** `timeout-minutes: 25`, con concurrencia por repositorio y PR, sin cancelar.
+- `renderizarComentarioPlan`, `renderizarIndiceTareas` y `scripts/lib/puerta.ts` no cambian. `FACTORY_APROBACION_DELEGADA` sigue sin activar.
+
+**Permisos.** El token de `post-merge` tiene:
+
+- `issues: write`, que hace falta para etiquetas, comentarios, avisos y cierres;
+- en lectura, `actions`, `contents`, `metadata` y `pull-requests`;
+- ni `checks` ni `statuses`.
+
+**No se puede demostrar que los de lectura sean los mínimos**: en un repositorio público todas esas lecturas funcionan sin ellos. `docs/identidades.md` ya cuenta `post-merge` entre los trabajos que usan la clave de la aplicación.
+
+**Tests, mutaciones y revisión.**
+
+- **Tests:** 2847 (antes 2631), en Windows y en el CI.
+- **Mutaciones:** sobre una copia, con un control sin mutar por grupo (lib, io, tarea y flujo). Murieron 155 de 157. Las dos que sobreviven son equivalentes: un repositorio vacío nunca coincide con `GITHUB_REPOSITORY`.
+- **Revisión:** tres pasadas con contexto nuevo, en solo lectura.
+  - La primera encontró: cortes pasajeros que dejaban la tarea en `factory:fusionada`, tests de `registrar` que no protegían cada condición, la lectura atrasada, el despliegue sin dirección, direcciones con espacios, el camino sin rastro y los avisos huérfanos.
+  - La segunda encontró: instrucciones que, seguidas al pie de la letra, bloqueaban la cola; avisos sin cerrar al relanzar desde hecha; la carrera con la puerta; la limpieza de comentarios HTML en una sola pasada; y `docs/identidades.md`.
+  - La tercera encontró: el orden de las instrucciones, la última tarea, un cierre de aviso que decía «main está sana» sin haberla mirado, la carrera hacia `factory:hecha` y el texto de `atascada`.
+  - Todo corregido con tests y mutaciones, salvo lo que se acepta abajo. Lo arreglado tras la tercera **no ha tenido otra pasada**.
+- **Sin tests:** `scripts/cli/post-merge.ts` no los tiene, igual que los demás CLI. Quedan fuera el reintento al leer el PR, la salida `registrar` y `alFallar`.
+
+**Verificación manual en `proyecto-prueba` (2026-12-02, despachador `7dd2fef`):**
+
+- **Despachador:**
+  - `gh workflow run` respondió HTTP 500 dos veces sin crear nada. Con `gh api` respondió 204 y se creó una sola ejecución.
+  - El [PR #16](https://github.com/jordin-garcia/proyecto-prueba/pull/16) solo cambia el SHA. La puerta lo aprobó y se fusionó a mano, **sin `--admin` ni ventana de `enforce_admins`** (`ad80ed8`), y la rama se borró. El `pull_request_target` de su cierre se saltó entero: la rama no es `factory/tarea-*`.
+- **#4:** cerrada a mano como completada, con `factory:hecha`. Su commit `e589db4` tenía el CI y el despliegue en verde.
+- **[PR #11](https://github.com/jordin-garcia/proyecto-prueba/pull/11) (tarea #9):**
+  - Puesto al día con `main`: el conflicto de `src/App.tsx` eran solo los `import`, y se dejaron los dos.
+  - Aprobado. GitHub lo fusionó solo a las 04:15:29 (`6997af0`).
+  - `post-merge` ([run](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/46808560033)):
+    - `factory:fusionada` a las 04:15:57;
+    - el despliegue terminó a las 04:16:15 y el CI a las 04:17:10;
+    - `factory:hecha` a las 04:17:31, con la #9 cerrada.
+  - Esperó hasta que acabó el CI: **el filtro `path` funciona en vivo**.
+- **#10:** pasó a `factory:implementar` a las 04:17:36 («le toca: es la tarea 2 de 2 de #1»). Su etiqueta lanzó el implementador **solo** ([run](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/46808809280)), y eso gasta cupo. La etiqueta `factory:hecha` de la #9 solo pasó por la guardia.
+- **Registro:** en `factory-datos` quedó `ejecuciones/9/46808560033-verificador.json`, con `{rol verificador, resultado termino, estadoResultante factory:hecha, sana true, motivos []}`. Pero `duracionSeg` es 0: `conResumen` usa la hora de inicio también como fin cuando no hay ejecución de agente. Le pasa igual a `crear-tareas`.
+- **Estado al acabar:**
+  - la #9 y la #4 están hechas y cerradas;
+  - la #10 está en `factory:implementar`, con su implementador en marcha;
+  - la #1 sigue en `factory:en-curso`.
+- **No se probó en vivo:** `main` en rojo (el aviso), los 15 minutos, el bloqueo por otro estado, la carrera con la puerta, el relanzamiento y el freno de `preparar-tarea`. Lo cubren los tests.
+
+**Pendiente para la Tarea 18.** Estados en los que el verificador deja algo atascado:
+
+- **La tarea se queda en `factory:fusionada`** si el trabajo muere por los 25 minutos o lo cancelan, porque entonces `alFallar` no corre. Octokit no pone límite de tiempo a cada petición, así que basta una llamada colgada.
+  - En ese caso `upload-artifact` no encuentra el resumen y `registrar` falla después.
+  - Se recupera con «Re-run failed jobs».
+- **La tarea se queda en `factory:esperando-aprobacion` con el PR fusionado** si fallan `npm ci`, el token o el runner antes de la primera escritura. La puerta ya no la mira.
+- **El cierre no se puede repetir:** no hay forma de lanzar el verificador sobre un PR ya fusionado. Relanzar un run antiguo usa el despachador que tenía entonces.
+- **Una tarea bloqueada para la cola** de su especificación hasta que una persona siga las instrucciones.
+- **Relanzar con la tarea ya bloqueada** repite el comentario de «se fusionó el PR».
+- **Bloquear en la carrera con la puerta no basta:** si la tarea pasó a `factory:cambios-pedidos`, la guardia ya ha lanzado el implementador, y eso gasta cupo aunque luego no publique nada.
+- **`duracionSeg` es 0** en los roles sin agente, que tienen la misma hora de inicio y de fin.
+- **El texto `VOLVER` de `scripts/cli/tareas-io.ts`** (Tarea 14) pide «vuelve a poner la etiqueta `factory:plan-aprobado`» sobre una especificación bloqueada. Si se añade sin quitar `factory:bloqueada`, la guardia ve dos estados y la vuelve a bloquear. No se ha tocado porque es de otra tarea.
+
+**Riesgos que se aceptan:**
+
+- **Un despliegue cancelado por concurrencia cuenta como fallo.** `desplegar.yml` usa el grupo `pages` sin cancelar la que está en curso. Si llegan tres `push` a `main` mientras dura un despliegue, GitHub cancela el del medio. Si ese era el del PR, la tarea se bloquea con un aviso falso. Se arregla a mano.
+- **Un 200 puede ser la página anterior.** Solo se mira el código de respuesta, no el contenido.
+- **Varias fusiones seguidas:** cada `post-merge` mide su commit, y el CI de un commit no dice nada del siguiente.
+- **Un aviso de la aplicación no se puede implementar:** el freno de `preparar-tarea` lo bloquea, también si una persona le pone una etiqueta de rol por error.
+
 ## Restos de los experimentos
 
 Estado tras la limpieza del 2026-11-26:
@@ -437,5 +548,7 @@ Estado tras la limpieza del 2026-11-26:
 | Repo [`jordin-garcia/factory-sandbox`](https://github.com/jordin-garcia/factory-sandbox): flujos de experimento en `main`, ramas `experimento/paso7-app`, `paso9-admins` y `paso11-copilot`, PR #1 a #3 y los logs de sus runs | Se conserva sin secretos: sus runs y PR son la evidencia enlazada en este documento. Borrarlo rompería esos enlaces |
 
 Tarea 16: no quedan restos en GitHub. Los experimentos de `factory-sandbox` están borrados, salvo su PR #5, que se conserva como evidencia. La rama del PR #14 se borró a mano, y las de los PR #13, #15 y #5 de `proyecto-prueba`, al fusionarse.
+
+Tarea 17: no quedan restos en GitHub. Las ramas de los PR #16 y #11 de `proyecto-prueba` se borraron al fusionarse. Los restos locales (la copia de las mutaciones y el clon temporal de `proyecto-prueba` con el que se resolvió el conflicto del #11) se borran con la confirmación de la persona operadora.
 
 Ya estaban limpios: los artefactos, las ramas `experimento/b2-*`, la rama `experimento/reutilizable` de la factory, la protección y `allow_auto_merge` del sandbox.
