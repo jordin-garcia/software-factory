@@ -312,6 +312,117 @@ Con un proyecto hostil y herramientas con ruta (`Read(./**)`, `Edit(./**)`):
 - Los PR #5 y #11 siguen abiertos, con la fusión automática activada y sin poder fusionarse: les faltan `factory/clasificador` y `factory/aprobacion`. Además están detrás de `main` y chocarán entre sí. Se conservan.
 - **No se probó en vivo**, porque las dos se aprobaron a la primera: pedir cambios, que arranque el implementador y lea la revisión, contar rondas, el bloqueo por `maxRondas`, un veredicto que no vale, la pausa por cupo, la cancelación, la rama que cambia a mitad, el relanzamiento ni los bloqueos al reunir la tarea. Lo cubren los tests. Tampoco se sabe si el revisor detecta un fallo de verdad: solo ha visto dos PR que aprobó.
 
+## Puerta de aprobación (Tarea 16, 2026-12-01)
+
+**Experimento (2026-12-01, `factory-sandbox`).** Antes de escribir la puerta se comprobó en vivo, con check runs de la aplicación:
+
+| Pregunta | Resultado |
+|---|---|
+| ¿Un check `in_progress` nuevo tapa un `success` del mismo nombre y commit? | **Sí**, y frena la fusión automática. Cuenta el de id más alto, aunque uno anterior termine después |
+| ¿Se puede devolver un `success` a `in_progress` con PATCH? | **No**: responde 200 y no cambia nada. Por eso «pendiente» es siempre un check nuevo |
+| ¿Qué lanza un check de la aplicación? | Solo `check_run`: ni `workflow_run` ni otro despachador |
+| ¿`workflow_run` trae la cabeza del PR? | Sí, en `head_sha` |
+| ¿Desde dónde corre `pull_request_review`? | Desde `refs/pull/N/merge`, que **no se recalcula** al avanzar `main` y corre también con conflictos, con la versión vieja |
+| Permisos que declara la API | `pulls` → `pull_requests:read`, `check-runs` → `checks:read`, `statuses` → `statuses:read`, `contents` → `contents:read`, `issues` → `issues:read`, `collaborators` → `metadata:read`. En un repo público todas las lecturas funcionan solo con `checks` e `issues` |
+
+Los restos del experimento están borrados. Su PR ([#5](https://github.com/jordin-garcia/factory-sandbox/pull/5)) se fusionó y se conserva como evidencia.
+
+**Hallazgo en vivo: GitHub mueve aprobaciones de commit.** Al subir un commit a un PR, GitHub cambia el `commit_id` (en REST y en GraphQL) de las `APPROVED` ya enviadas al commit nuevo **si el diff del PR no cambia**:
+
+- Commit vacío (`f297d91` → `b031f61`, `c5a32d7`): las movió todas.
+- Update branch (`b031f61` → `ef7c7d2`): las movió todas.
+- Commit que cambia el diff (`d490f9a`, una línea en blanco): **no** las movió.
+- Commit que lo deshace (`e5fabd1`, mismo diff que `c5a32d7`): las movió de `c5a32d7` a `e5fabd1`, saltándose `d490f9a`.
+- Una `DISMISSED` no se movió, ni las `COMMENTED` del sandbox. No se sabe si mueve `CHANGES_REQUESTED`: no se ha probado.
+
+La única señal es `updatedAt` en GraphQL: al moverlas pasa a la hora de la subida. En una revisión que nadie ha tocado, `createdAt` es cuando se empezó y `updatedAt` es `submittedAt` o un segundo más (`gh pr review --approve`). La API de actividad (`/repos/{o}/{r}/activity?ref=`) registra cada subida, force-push, creación de la rama y Update branch, con hora del servidor.
+
+La primera versión (`bb73b4b`) se fiaba de `commit_id` y en el Step 8 dio `success` a `b031f61`, que nadie había aprobado ([run](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/46641226912)). No se fusionó porque el PR tenía quitada la fusión automática para la prueba. Arreglado en `0b92cbf` y `5254bfe`.
+
+**Regla de una aprobación que vale.** La puerta lee revisiones, después sus fechas y después la última subida de la rama. Una `APPROVED` cuenta como aprobación de la cabeza solo si:
+
+- la última subida de la rama es la cabeza,
+- se empezó y se envió más de 60 s después de esa subida,
+- y su `updatedAt` está entre su `submittedAt` y 5 s después.
+
+Consecuencias: una aprobación hecha en el minuto siguiente a una subida, o editada después, no vale y hay que volver a aprobar. El texto del check lo dice. Las `CHANGES_REQUESTED` conservan su commit. No está demostrado que GitHub no pueda mover una aprobación sin cambiar `updatedAt`.
+
+**Decisiones de la persona operadora (2026-12-01):**
+
+1. **PR del despachador.** Los `factory/despachador-*` los abre la aplicación: la rama y el commit, con `FACTORY_ADMIN_TOKEN`, y el PR, con un token de la aplicación con `pull-requests: write`, que basta. La puerta los atiende solo si su `factory.yml` es exactamente el de `main` con el commit del nombre de la rama. Siempre por la vía humana: sin tarea, sin registro y sin fusión automática. Comprobado con el [PR #15](https://github.com/jordin-garcia/proyecto-prueba/pull/15): la puerta lo aprobó y se fusionó **sin `--admin` y sin tocar `enforce_admins`**.
+2. **PR anteriores a la puerta.** Los pone al día la persona operadora y no se vuelven a revisar.
+3. **PR de la verificación.** Se fusiona el #5 (Step 7). El #11 se usa en el Step 8 y queda para la Tarea 17.
+4. **`pull_request_review` con la `merge ref` vieja.** Se deja y se documenta (ver pendientes).
+5. **Eventos nuevos en `factory.yml`:** `reopened`, `edited` (solo cuenta si cambia la base) y `dismissed`, en la plantilla y en `proyecto-prueba`.
+6. **Peticiones de cambios.** Si lo último que dijo una aprobadora es pedir cambios sobre un commit anterior, y la tarea no volvió al implementador después por petición de una persona, la petición sigue pendiente. La puerta devuelve la tarea una vez (solo desde `factory:esperando-aprobacion`) y frena la delegada. No impide que otra aprobadora apruebe la cabeza.
+7. **`cross-spawn`.** Se sube en la plantilla y en `proyecto-prueba` (GHSA-ghv9-86vm-4v8m, ver abajo).
+
+**Precisiones al plan:**
+
+- **Concurrencia** por repositorio y commit con `cancel-in-progress: false`. El plan decía cancelar, pero una puerta cancelada a medias puede dejar un `success` sin retirar.
+- La puerta **no mira** `FACTORY_ACTIVA` ni el horario: no gasta cupo y retirar un `success` no puede esperar.
+- **Delegada** solo si `FACTORY_APROBACION_DELEGADA` vale exactamente `true`. Está desactivada y no se ha probado en vivo. Exige además riesgo bajo, la tarea en `factory:esperando-aprobacion`, `factory/revisor` de la aplicación en `success` en la cabeza y ninguna petición pendiente.
+- **Quién aprueba:** tiene que estar en la lista de aprobadoras y tener permiso de escritura. Si una línea de la lista no se entiende (también `x[bot]` o `@ana`), no vale ninguna. `COMMENTED` no cambia la opinión de nadie y `DISMISSED` no resucita la anterior.
+- **Checks del PR:** de varios con el mismo nombre cuenta el más nuevo de cada grupo, y todos tienen que estar en `success`. `skipped`, `neutral` y `cancelled` no valen.
+- **Orden:** `success` siempre lo último, después de releerlo todo. Si no es `success`, primero se publica la aprobación pendiente y después el clasificador. En `synchronize` la puerta tapa también el `success` del commit anterior (`ANTERIOR`), salvo que sea la cabeza de otro PR del repositorio o ya esté en `main`.
+- **Fallos:** las lecturas se repiten una vez y la escritura final se reintenta a los 2, 5, 10 y 20 s. Si aun así falla, retira con «La puerta no pudo terminar». Un diff incompleto, 3000 archivos o más, o una configuración ilegible llevan a `failure`.
+- **Tarea del PR:** tiene que ser una tarea abierta con un único estado. Si varios PR del repositorio comparten commit, queda pendiente.
+- **Registro:** una entrada solo cuando cambia la decisión (según el título del último check) o se devuelve la tarea.
+- **Otras tareas** leen `main` sin `refs/heads/`. La puerta lee `refs/heads/main`, por si hubiera una etiqueta git que se llame `main`.
+- `renderizarComentarioPlan` y `renderizarIndiceTareas` no cambian.
+
+**Permisos.** El token de la puerta tiene `checks: write` e `issues: write`, y en lectura `contents`, `metadata`, `pull-requests` y `statuses`. Bastan. **No se puede demostrar que los de lectura sean los mínimos**: en un repo público todas las lecturas funcionan sin ellos, así que no hay forma de ver cuál falta. Para el PR del despachador, `pull-requests: write` bastó. No se probó con menos.
+
+**`cross-spawn`.** El CI de `bb73b4b` falló en `plantilla` por un aviso de OSV publicado ese mismo día (GHSA-ghv9-86vm-4v8m, `cross-spawn` 7.0.6), ajeno a la puerta. Se subió a 7.1.2 en la plantilla (`a0a2627`) y en `proyecto-prueba` ([PR #13](https://github.com/jordin-garcia/proyecto-prueba/pull/13)).
+
+**Tests, mutaciones y revisión.** 2631 tests (antes 1851), en Windows y en el CI. Mutaciones sobre una copia, con un control sin mutar por grupo: de 446 en la tanda principal, 437 murieron. De las nueve que sobrevivieron, ocho son redundantes o equivalentes, y la que quedaba murió al añadir tests. Los arreglos posteriores sumaron unas cien más, y solo sobreviven equivalentes o redundantes. Cinco pasadas de revisión con contexto nuevo, en solo lectura:
+
+- la primera encontró un fallo grave (`dismissed` no se escuchaba) y varios medios;
+- la tercera, un `success` delegado falso que había metido mi arreglo de la segunda;
+- la cuarta y la quinta, fallos del arreglo del reanclaje (entre ellos, que quitar el commit a las peticiones abría la delegada).
+
+Todos corregidos, con tests. Lo que se arregló tras la quinta (el margen de un minuto, no tapar la cabeza de otro PR abierto, los reintentos) y el margen de 5 s de `5254bfe` tienen tests y mutaciones, **pero no otra pasada**. Algún revisor dejó archivos fuera de su directorio temporal; lo dijeron ellos y se borraron.
+
+**Despliegue en `proyecto-prueba`.**
+
+- [PR #13](https://github.com/jordin-garcia/proyecto-prueba/pull/13): despachador `a0a2627`, eventos nuevos y `cross-spawn`. Se fusionó con una ventana de `enforce_admins` de 8 min 2 s (11:32:36–11:40:38 UTC), más larga de lo necesario porque no avisé a tiempo de que estaba abierta.
+- [PR #14](https://github.com/jordin-garcia/proyecto-prueba/pull/14) (`0b92cbf`): cerrado sin fusionar y rama borrada. La puerta rechazaba una aprobación buena porque GitHub anotó `updatedAt` un segundo después de `submittedAt`.
+- [PR #15](https://github.com/jordin-garcia/proyecto-prueba/pull/15) (`5254bfe`): aprobado por la puerta y fusionado sin ventana.
+
+La API confirma que `enforce_admins` sigue activo, con `strict` y los 8 checks.
+
+**Verificación manual en `proyecto-prueba` (2026-12-01/02, despachador `5254bfe`):**
+
+- **Step 8** con el [PR #11](https://github.com/jordin-garcia/proyecto-prueba/pull/11) (tarea #9), sin fusión automática durante la prueba:
+  - Aprobación sobre `ef7c7d2` a las 23:01:21: `factory/clasificador` y `factory/aprobacion` en `success` a los 39 s ([run](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/46765717141)) y el PR `CLEAN`.
+  - Commit vacío `c5a32d7` a las 23:03:03. GitHub movió las tres aprobaciones a las 23:03:05 y la puerta dejó `factory/aprobacion` pendiente a las 23:03:27, con el PR `blocked`. El `success` de `ef7c7d2` quedó tapado a las 23:03:22. Al acabar el CI, la segunda pasada siguió en pendiente: «Vuelve a aprobar».
+  - Otra aprobación, `success`. Después, `d490f9a` (cambia el diff, GitHub no movió nada) y `e5fabd1` (lo deshace, GitHub movió las cuatro): pendiente en los dos, también tras el CI.
+  - Antes, en la misma rama: `dismissed` devolvió el pendiente sobre el mismo commit (`clean` → `blocked`), y el Update branch con la puerta ya arreglada dio pendiente aunque GitHub había movido las dos aprobaciones.
+  - Al acabar se repuso la fusión automática (squash), con la aprobación pendiente.
+- **Step 7** con el [PR #5](https://github.com/jordin-garcia/proyecto-prueba/pull/5) (tarea #4): puesto al día a las 00:21:58 (`8ffa7c0`), pendiente en el `synchronize` y tras el CI. Aprobado a las 00:27:22, `success` a las 00:27:59 ([run](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/46779036969)) y **GitHub lo fusionó solo** a las 00:28:05 (`e589db4`). El CI y el despliegue de `main` terminaron en verde.
+- **Eventos:** `synchronize` → pendiente y clasificador, en ese orden. `workflow_run` → solo la puerta, sin bucles ni agentes. El `pull_request_target` del cierre se saltó.
+- **Registro:** cada decisión nueva deja una entrada en `factory-datos`. Por ejemplo, la del #5: `{issue 4, rol puerta, riesgo bajo, via humana, cambiosPedidosPor null}`, 9 s. Hay varias entradas de la #9, una por aprobación registrada, incluida la falsa de `b031f61`.
+- **Estado al acabar:** la #4 sigue en `factory:esperando-aprobacion` con su PR fusionado; pasarla a hecha es de la Tarea 17. El #11 está abierto, con la fusión automática y en conflicto con `main` en `src/App.tsx`. La #10 sigue en `factory:pendiente`, la #9 en `factory:esperando-aprobacion` y la #1 en `factory:en-curso`.
+- **No se probó en vivo:** pedir cambios (lanzaría el implementador y gastaría cupo), la delegada (desactivada), el cambio de base, reabrir un PR, el PR de un fork, varios PR con el mismo commit ni la retirada por fallo. Lo cubren los tests.
+
+**Pendiente para la Tarea 17:** pasar a hecha la tarea de un PR fusionado (#4), poner al día el #11 y resolver su conflicto, y liberar la #10.
+
+**Pendiente para la Tarea 18.** Estados en los que la puerta se queda atascada hasta que algo la relance:
+
+- **Las etiquetas no lanzan la puerta.** Una petición de cambios que aún no se ha devuelto, o una tarea que llega a `factory:esperando-aprobacion` con la delegada, esperan al siguiente evento del PR. Lo mismo un pendiente por «varios PR», por una tarea con dos estados o por «La puerta no pudo terminar». La reconciliación debería relanzar la puerta en los PR abiertos de la factory.
+- **Una petición atendida solo con la etiqueta**, sin comentario de una persona, frena la delegada hasta que se vuelva a aprobar o se descarte la petición.
+- Si fallan `npm ci`, el token o el runner, la puerta **no llega a retirar** nada. Con un commit nuevo no pasa nada, porque no tiene `success` que lo deje fusionar. Pero si la puerta no corre en un `dismissed`, el `success` sigue en pie sobre el mismo commit y el PR se puede fusionar sin aprobación.
+- `ANTERIOR` puede perderse si el `synchronize` espera en la cola de concurrencia y otro evento del mismo commit corre antes.
+- Si `registrar` falla y se relanza **todo** el run, la decisión ya no es nueva y falta la entrada. Hay que usar «Re-run failed jobs».
+
+**Riesgos que se aceptan:**
+
+- **`pull_request_review` ejecuta la `merge ref` vieja**, así que una aprobación sobre un PR sin poner al día corre el despachador que había al crearla. Entre la última lectura y el `success` hay una carrera de un segundo.
+- **El veredicto es del commit**, no de la tarea.
+- **Nada impide un force-push** a `factory/*`. La actividad de la rama lo registra y la regla del minuto lo cubre.
+- **`actualizar-despachador` solo cambia el SHA:** los eventos nuevos no llegan solos a los proyectos que ya existen. En `proyecto-prueba` se añadieron a mano en el PR #13.
+- **Entradas de más en `factory-datos`.** Las entradas de la puerta en `factory-datos` anteriores a `0b92cbf` pueden contar aprobaciones que no lo eran. Ahí está la de `b031f61`.
+
 ## Restos de los experimentos
 
 Estado tras la limpieza del 2026-11-26:
@@ -324,5 +435,7 @@ Estado tras la limpieza del 2026-11-26:
 | Secretos (`CLAUDE_CODE_OAUTH_TOKEN`, `FACTORY_ADMIN_TOKEN`, `FACTORY_TABLERO_TOKEN`, `FACTORY_APP_PRIVATE_KEY`) y variables (`FACTORY_APP_ID`, `FACTORY_APP_LOGIN`) de `factory-sandbox` | Borrados. Los experimentos que quedan se hacen en ramas temporales de la factory |
 | Runs 45556593829 y 45556596244 de `ci` de `software-factory` (rama `experimento/reutilizable`, ya borrada) | Borrados |
 | Repo [`jordin-garcia/factory-sandbox`](https://github.com/jordin-garcia/factory-sandbox): flujos de experimento en `main`, ramas `experimento/paso7-app`, `paso9-admins` y `paso11-copilot`, PR #1 a #3 y los logs de sus runs | Se conserva sin secretos: sus runs y PR son la evidencia enlazada en este documento. Borrarlo rompería esos enlaces |
+
+Tarea 16: no quedan restos en GitHub. Los experimentos de `factory-sandbox` están borrados, salvo su PR #5, que se conserva como evidencia. La rama del PR #14 se borró a mano, y las de los PR #13, #15 y #5 de `proyecto-prueba`, al fusionarse.
 
 Ya estaban limpios: los artefactos, las ramas `experimento/b2-*`, la rama `experimento/reutilizable` de la factory, la protección y `allow_auto_merge` del sandbox.
