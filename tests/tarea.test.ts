@@ -3,11 +3,12 @@ import { Ajv } from 'ajv';
 import { describe, expect, test } from 'vitest';
 import { bloquearSiSigue, publicarTarea } from '../scripts/cli/publicar-io.js';
 import type { RepoTarea } from '../scripts/cli/parche-io.js';
-import { reunirTarea } from '../scripts/cli/tarea-io.js';
+import { comprobarQueEsTarea, reunirTarea } from '../scripts/cli/tarea-io.js';
 import { leerConfig } from '../scripts/lib/config.js';
 import { comentarioTransicion, leerUltimaTransicion } from '../scripts/lib/estados.js';
 import type { ClienteGitHub } from '../scripts/lib/github.js';
 import { renderizarComentarioPlan } from '../scripts/lib/plan.js';
+import { cuerpoTarea } from '../scripts/lib/tareas.js';
 import type { Ejecucion } from '../scripts/lib/publicacion.js';
 import type { Comentario } from '../scripts/lib/tipos.js';
 import { comentarioRevision } from '../scripts/lib/veredicto.js';
@@ -16,7 +17,7 @@ const APP = 'factory-app[bot]';
 
 interface Falso {
   abierto?: boolean; alCrearPr?: (poner: (e: string[]) => void) => void; etiquetas?: string[]; comentarios?: Comentario[]; textosPr?: Comentario[]; pr?: number | null; autor?: string;
-  fusion?: () => Promise<void>;
+  fusion?: () => Promise<void>; cuerpo?: string;
 }
 
 function falso(p: Falso = {}) {
@@ -27,7 +28,7 @@ function falso(p: Falso = {}) {
   let etiquetas = p.etiquetas ?? ['factory:implementar'];
   const cliente = {
     leerIssue: async (numero: number) => ({
-      numero, nodoId: 'I', titulo: 'Contador', cuerpo: 'Añadir un botón', autor: p.autor ?? 'ana', etiquetas, abierto: p.abierto ?? true, esPr: false,
+      numero, nodoId: 'I', titulo: 'Contador', cuerpo: p.cuerpo ?? 'Añadir un botón', autor: p.autor ?? 'ana', etiquetas, abierto: p.abierto ?? true, esPr: false,
     }),
     leerPermiso: async (u: string) => {
       permisosPedidos.push(u);
@@ -356,6 +357,54 @@ describe('bloquearSiSigue', () => {
   test('si ya cambió, no toca nada', async () => {
     const f = falso({ etiquetas: ['factory:en-revision'] });
     expect(await bloquearSiSigue(f.cliente, 7, 'factory:implementar', 'm')).toBe('factory:en-revision');
+    expect(f.llamadas).toEqual([]);
+  });
+});
+
+// El verificador abre issues con la aplicación para avisar de que main no está sana (Tarea 17). No son tareas: el implementador gastaría
+// cupo en ellas y después el revisor y la puerta las bloquearían.
+describe('comprobarQueEsTarea', () => {
+  const ROLES = ['factory:lista', 'factory:implementar', 'factory:cambios-pedidos', 'factory:en-revision'];
+  const tarea = cuerpoTarea({ titulo: 't', descripcion: 'd', criterios: [], archivos: [] }, 1, 1, 1);
+
+  test.each(ROLES)('un issue de la aplicación sin marcador de tarea se bloquea en %s, antes de gastar cupo, y dice por qué', async etiqueta => {
+    const f = falso({ autor: APP, etiquetas: [etiqueta] });
+    await expect(comprobarQueEsTarea(f.cliente, { issue: 7, etiqueta, appLogin: APP })).rejects.toThrow('no es una tarea');
+    expect(f.etiquetas()).toEqual(['factory:bloqueada']);
+    expect(leerUltimaTransicion([c(APP, f.comentarios.at(-1)!)], APP)).toEqual({ de: etiqueta, a: 'factory:bloqueada', origen: 'sistema' });
+    expect(f.comentarios.at(-1)).toMatch(/no es una tarea/);
+  });
+
+  test('con dos marcadores, tampoco es una tarea', async () => {
+    const f = falso({ autor: APP, cuerpo: `${tarea}
+<!-- factory:tarea especificacion=1 orden=1 -->` });
+    await expect(comprobarQueEsTarea(f.cliente, { issue: 7, etiqueta: 'factory:implementar', appLogin: APP })).rejects.toThrow();
+  });
+
+  test.each(ROLES)('una tarea de la aplicación pasa en %s', async etiqueta => {
+    const f = falso({ autor: APP, cuerpo: tarea, etiquetas: [etiqueta] });
+    await comprobarQueEsTarea(f.cliente, { issue: 7, etiqueta, appLogin: APP });
+    expect(f.llamadas).toEqual([]);
+  });
+
+  test('un issue de una persona pasa, lleve o no un marcador', async () => {
+    for (const cuerpo of ['Añadir un botón', tarea]) {
+      const f = falso({ cuerpo });
+      await comprobarQueEsTarea(f.cliente, { issue: 7, etiqueta: 'factory:implementar', appLogin: APP });
+      expect(f.llamadas).toEqual([]);
+    }
+  });
+
+  test('si el estado ya cambió, no lo toca, pero tampoco deja seguir', async () => {
+    const f = falso({ autor: APP, etiquetas: ['factory:en-revision'] });
+    await expect(comprobarQueEsTarea(f.cliente, { issue: 7, etiqueta: 'factory:implementar', appLogin: APP })).rejects.toThrow();
+    expect(f.llamadas).toEqual([]);
+  });
+
+  // Aunque el issue sea de una persona: con un login que no vale no se sabe cuáles son de la aplicación.
+  test('un login de la aplicación que no vale, lanza', async () => {
+    const f = falso();
+    await expect(comprobarQueEsTarea(f.cliente, { issue: 7, etiqueta: 'factory:implementar', appLogin: 'factory-app' })).rejects.toThrow('FACTORY_APP_LOGIN');
     expect(f.llamadas).toEqual([]);
   });
 });

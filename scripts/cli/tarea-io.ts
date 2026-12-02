@@ -4,9 +4,25 @@ import type { ClienteGitHub } from '../lib/github.js';
 import { sinMarcadorPlan } from '../lib/plan.js';
 import { ramaDeTarea } from '../lib/publicacion.js';
 import type { Tarea } from '../lib/roles.js';
-import { textoTarea } from '../lib/tareas.js';
+import { leerTarea, textoTarea } from '../lib/tareas.js';
 import { esRevision, textoRevision } from '../lib/veredicto.js';
-import { crearPermisoDe, puedeEscribir } from './permisos-io.js';
+import { crearPermisoDe, puedeEscribir, validarAppLogin } from './permisos-io.js';
+import { bloquearSiSigue } from './publicar-io.js';
+
+const NO_ES_TAREA = 'este issue lo abrió la factory y no es una tarea (por ejemplo, el aviso de que main no está sana): '
+  + 'la factory no lo puede implementar, revisar ni planificar. Para arreglar lo que cuenta, escribe tú una tarea o una especificación nueva';
+
+/**
+ * Antes de gastar cupo: un issue de la aplicación sin su marcador de tarea no lo puede trabajar ningún rol. El revisor y la puerta lo
+ * rechazarían después. Lo bloquea con el motivo, si su estado sigue siendo el que disparó el rol, y lanza.
+ */
+export async function comprobarQueEsTarea(gh: ClienteGitHub, p: { issue: number; etiqueta: string; appLogin: string }): Promise<void> {
+  validarAppLogin(p.appLogin);
+  const issue = await gh.leerIssue(p.issue);
+  if (issue.autor !== p.appLogin || leerTarea(issue, p.appLogin)) return;
+  await bloquearSiSigue(gh, p.issue, p.etiqueta, NO_ES_TAREA);
+  throw new Error('El issue no es una tarea: el motivo está en el issue');
+}
 
 export async function reunirTarea(gh: ClienteGitHub, p: { issue: number; etiqueta: string; appLogin: string }): Promise<Tarea> {
   const permisoDe = crearPermisoDe(gh, p.appLogin);

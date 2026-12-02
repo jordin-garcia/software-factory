@@ -39,8 +39,10 @@ const EXTERNO = 'revisar-externo';
 const PUERTA = 'puerta';
 /** Los trabajos que responden a una etiqueta y dejan siempre un resumen. */
 const DE_ISSUES = [...PARES.map(p => p.publicar), CREAR];
-/** Los que dejan un resumen. El de la puerta, solo si hay algo que registrar. */
-const PUBLICACIONES = [...DE_ISSUES, PUERTA];
+/** Tras fusionar el PR de una tarea: verifica main y libera la siguiente. Determinista, sin agente. */
+const POST_MERGE = 'post-merge';
+/** Los que dejan un resumen. La puerta y post-merge, solo si hay algo que registrar. */
+const PUBLICACIONES = [...DE_ISSUES, PUERTA, POST_MERGE];
 const ESTADOS = [...ETIQUETAS.map(e => e.nombre), 'bug'];
 
 type Resultado = 'success' | 'failure' | 'cancelled' | 'skipped';
@@ -50,15 +52,15 @@ interface Contexto {
   cancelado?: boolean;
   /** La salida `externo` de la guardia. */
   externo?: string;
-  /** La salida `registrar` de la puerta. */
-  registrar?: string;
+  /** La salida `registrar`: la misma para todos los trabajos, o la de cada uno. En GitHub, la de un trabajo saltado está vacía. */
+  registrar?: string | Record<string, string>;
   /** El resto del evento: el PR, el run o el estado. */
   datos?: Record<string, unknown>;
 }
 
 /** Evalúa un `if` de los flujos. Sin función de estado, GitHub añade success(): que no falle ni se salte nada de lo que necesita. */
 function corre(condicion: string | undefined, c: Contexto): boolean {
-  const needs = Object.fromEntries(Object.entries(c.needs ?? {}).map(([n, result]) => [n, { result, outputs: { accion: c.accion ?? '', externo: c.externo ?? '', registrar: c.registrar ?? '' } }]));
+  const needs = Object.fromEntries(Object.entries(c.needs ?? {}).map(([n, result]) => [n, { result, outputs: { accion: c.accion ?? '', externo: c.externo ?? '', registrar: typeof c.registrar === 'string' ? c.registrar : c.registrar?.[n] ?? '' } }]));
   const steps = Object.fromEntries(Object.entries(c.pasos ?? {}).map(([n, outputs]) => [n, { outputs }]));
   const github = { event_name: c.evento ?? 'issues', repository: 'a/b', event: { label: { name: c.etiqueta ?? '' }, ...c.datos } };
   // Como GitHub: lo que no existe vale null, y pedirle algo también.
@@ -72,7 +74,9 @@ function corre(condicion: string | undefined, c: Contexto): boolean {
 
 const necesita = (t: Trabajo) => [t.needs ?? []].flat();
 
-const PR = { head: { ref: 'factory/tarea-7', sha: 'abc', repo: { full_name: 'a/b' } } };
+const PR = { head: { ref: 'factory/tarea-7', sha: 'abc', repo: { full_name: 'a/b' } }, base: { ref: 'main' } };
+/** El cierre de un PR fusionado, al que responde post-merge. */
+const FUSION = { action: 'closed', pull_request: { ...PR, number: 7, merged: true } };
 const RUN = { head_branch: 'factory/tarea-7', head_sha: 'abc', event: 'pull_request', head_repository: { full_name: 'a/b' } };
 /** Un evento de cada clase a los que responde la puerta. */
 const DATOS_PUERTA: Record<string, Record<string, unknown>> = {
@@ -89,7 +93,8 @@ describe('trabajos del despachador', () => {
   test('están los trabajos del plan', () =>
     expect(Object.keys(despachador.jobs).toSorted()).toEqual(
       [
-        'crear-tareas', 'guardia', 'implementar-agente', 'implementar-publicar', 'planificar-agente', 'planificar-publicar', 'puerta', 'registrar',
+        'crear-tareas', 'guardia', 'implementar-agente', 'implementar-publicar', 'planificar-agente', 'planificar-publicar', 'post-merge', 'puerta',
+        'registrar',
         'revisar-agente', 'revisar-externo', 'revisar-publicar',
       ]));
 
@@ -99,6 +104,12 @@ describe('trabajos del despachador', () => {
     for (const [nombre, t] of trabajos) {
       const needs = Object.fromEntries(necesita(t).map(n => [n, 'skipped'] as [string, Resultado]));
       expect([nombre, corre(t.if, { evento, datos, needs })]).toEqual([nombre, nombre === PUERTA && datos !== undefined]);
+    }
+  });
+  test('el cierre de un PR fusionado solo lanza post-merge', () => {
+    for (const [nombre, t] of trabajos) {
+      const needs = Object.fromEntries(necesita(t).map(n => [n, 'skipped'] as [string, Resultado]));
+      expect([nombre, corre(t.if, { evento: 'pull_request_target', datos: FUSION, needs })]).toEqual([nombre, nombre === POST_MERGE]);
     }
   });
   test('y sin los datos que espera la puerta, no lanzan nada', () => {
@@ -665,6 +676,87 @@ describe('puerta', () => {
   test('no tiene nada más', () => expect(Object.keys(t).toSorted()).toEqual(['concurrency', 'if', 'outputs', 'runs-on', 'steps', 'timeout-minutes']));
 });
 
+describe('post-merge', () => {
+  const t = despachador.jobs[POST_MERGE];
+  const con = (cambio: Record<string, unknown> = {}, pr: Record<string, unknown> = {}, evento = 'pull_request_target') =>
+    corre(t.if, { evento, datos: { ...FUSION, ...cambio, pull_request: { ...FUSION.pull_request, ...pr } } });
+
+  test('responde al cierre de un PR de tarea fusionado en main', () => expect(con()).toBe(true));
+  test('no espera a ningún trabajo', () => expect(necesita(t)).toEqual([]));
+  test.each(['opened', 'reopened', 'synchronize', 'edited'])('no responde a %s', action => expect(con({ action })).toBe(false));
+  test('un PR cerrado sin fusionar no se verifica', () => {
+    expect(con({}, { merged: false })).toBe(false);
+    expect(con({}, { merged: null })).toBe(false);
+  });
+  test.each(['factory/despachador-0a1b2c3', 'main', 'x/factory/tarea-7', 'arreglo', ''])('no responde a la rama %j', ref =>
+    expect(con({}, { head: { ...PR.head, ref } })).toBe(false));
+  test('no responde a un PR hacia otra rama', () => expect(con({}, { base: { ref: 'otra' } })).toBe(false));
+  test.each(['x/b', ''])('no responde a un PR del repositorio %j', full_name =>
+    expect(con({}, { head: { ...PR.head, repo: { full_name } } })).toBe(false));
+  test('ni al de un fork que ya no existe', () => expect(con({}, { head: { ...PR.head, repo: null } })).toBe(false));
+  test.each(['pull_request_review', 'pull_request', 'issues', 'workflow_run', 'status', 'push'])('con el evento %s, no', evento =>
+    expect(con({}, {}, evento)).toBe(false));
+  test('ninguna etiqueta la lanza', () => {
+    for (const etiqueta of ESTADOS) expect(corre(t.if, { etiqueta, accion: 'ejecutar' })).toBe(false);
+  });
+
+  // Como la puerta: corre con la clave de la aplicación y no puede ejecutar nada de lo que se fusionó.
+  test('no clona, instala ni ejecuta nada del producto: solo la factory, en el commit fijado', () => {
+    expect(t.steps.filter(s => s.uses?.startsWith('actions/checkout@')).map(s => s.with)).toEqual([{
+      repository: 'jordin-garcia/software-factory', ref: '${{ inputs.version_factory }}', path: '.factory-src', 'persist-credentials': false,
+    }]);
+    expect(t.steps.flatMap(s => s.run ?? [])).toEqual(['npm ci', 'npx tsx scripts/cli/post-merge.ts --pr "$PR" --resumen "$RUNNER_TEMP/resumen.json"']);
+    for (const s of t.steps.filter(x => x.run)) expect(s['working-directory']).toBe('.factory-src');
+    expect(t.steps.flatMap(s => s.uses?.split('@')[0] ?? [])).toEqual([
+      'actions/checkout', 'actions/setup-node', 'actions/create-github-app-token', 'actions/upload-artifact',
+    ]);
+  });
+
+  test('no recibe el token de Claude ni usa el de Actions', () =>
+    expect(texto(t)).not.toMatch(/CLAUDE_CODE|ejecutar-rol|preparar-agente|download-artifact|GITHUB_TOKEN|github\.token|secrets\.(?!FACTORY_APP_PRIVATE_KEY)/));
+
+  // Lee los runs del commit de main y escribe en issues. No puede escribir código, publicar checks ni tocar un PR.
+  test('su token tiene solo lo suyo, y solo lo recibe el paso que verifica', () => {
+    const tokens = t.steps.filter(s => s.uses?.startsWith('actions/create-github-app-token@'));
+    expect(tokens.map(s => s.with)).toEqual([{
+      'client-id': '${{ inputs.app_client_id }}', 'private-key': '${{ secrets.FACTORY_APP_PRIVATE_KEY }}',
+      'permission-actions': 'read', 'permission-contents': 'read', 'permission-issues': 'write', 'permission-metadata': 'read',
+      'permission-pull-requests': 'read',
+    }]);
+    expect(tokens[0].id).toBe('token');
+    expect(t.env).toBeUndefined();
+    const pasos = t.steps.filter(s => s.env);
+    expect(pasos.map(s => s.env)).toEqual([{
+      GH_TOKEN: '${{ steps.token.outputs.token }}', FACTORY_APP_LOGIN: '${{ inputs.app_login }}', PR: '${{ github.event.pull_request.number }}',
+    }]);
+    expect(pasos[0].id).toBe('verificar');
+  });
+
+  // Espera hasta 15 minutos al CI y al despliegue de main.
+  test('le da tiempo a esperar', () => expect(t['timeout-minutes']).toBeGreaterThanOrEqual(20));
+
+  test('uno por PR, sin cancelar al que está en curso', () =>
+    expect(t.concurrency).toEqual({ group: 'factory-post-merge-${{ github.repository }}-${{ github.event.pull_request.number }}', 'cancel-in-progress': false }));
+
+  test('sube el resumen si hay algo que registrar, también si falló', () => {
+    const paso = t.steps.at(-1)!;
+    expect(paso.with).toEqual({ name: 'resumen', path: '${{ runner.temp }}/resumen.json', 'retention-days': 1, overwrite: true });
+    expect(paso.if).toBe("always() && steps.verificar.outputs.registrar == 'true'");
+    expect(t.outputs).toEqual({ registrar: '${{ steps.verificar.outputs.registrar }}' });
+  });
+
+  test('si falla, se ve que falló', () => {
+    expect(t['continue-on-error']).toBeUndefined();
+    for (const s of t.steps) expect(s['continue-on-error']).toBeUndefined();
+  });
+
+  test('no tiene nada más', () => expect(Object.keys(t).toSorted()).toEqual(['concurrency', 'if', 'outputs', 'runs-on', 'steps', 'timeout-minutes']));
+
+  test('el factory.yml de la plantilla escucha el cierre de los PR', () =>
+    expect((parse(readFileSync('plantillas/web-estatica/.github/workflows/factory.yml', 'utf8')) as { on: { pull_request_target: { types: string[] } } })
+      .on.pull_request_target.types).toContain('closed'));
+});
+
 describe('quién publica', () => {
   test('son los que suben un resumen, y nadie más', () =>
     expect(trabajos.filter(([, t]) => t.steps.some(s => s.with?.name === 'resumen' && s.uses?.includes('upload-artifact'))).map(([n]) => n).toSorted())
@@ -691,8 +783,13 @@ describe('registrar', () => {
 
   // La puerta corre muchas veces por PR: la rama de datos no puede llenarse de entradas iguales.
   test.each(['success', 'failure', 'cancelled'] as const)('de la puerta, acabe en %s, solo registra lo que ella dice', resultado => {
-    expect(con({ [PUERTA]: resultado }, { registrar: 'true' })).toBe(true);
-    for (const registrar of ['false', '']) expect(con({ [PUERTA]: resultado }, { registrar })).toBe(false);
+    expect(con({ [PUERTA]: resultado }, { registrar: { [PUERTA]: 'true' } })).toBe(true);
+    for (const registrar of ['false', '']) expect(con({ [PUERTA]: resultado }, { registrar: { [PUERTA]: registrar } })).toBe(false);
+  });
+
+  test.each(['success', 'failure'] as const)('de post-merge, acabe en %s, solo registra lo que él dice', resultado => {
+    expect(con({ [POST_MERGE]: resultado }, { registrar: { [POST_MERGE]: 'true' } })).toBe(true);
+    for (const registrar of ['false', '']) expect(con({ [POST_MERGE]: resultado }, { registrar: { [POST_MERGE]: registrar } })).toBe(false);
   });
 
   test.each(DE_ISSUES)('registra lo que publicó %s, también si falló', n => {

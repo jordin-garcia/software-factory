@@ -2,6 +2,7 @@
 // aplicación en GH_TOKEN: el trabajo de agente no puede consultar los permisos de quien comenta.
 // Escribe la salida momento y, si es para el revisor, externo: si hay que esperar a un revisor externo. Para el revisor, además,
 // retira antes el veredicto anterior del commit, y si no se puede revisar bloquea la tarea con el motivo y falla: el agente no arranca.
+// Lo mismo, para cualquier rol, con un issue de la aplicación que no es una tarea, como el aviso que abre el verificador.
 // Uso: tsx scripts/cli/preparar-tarea.ts --issue <n> --etiqueta <estado> --salida <archivo.json>
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -13,7 +14,7 @@ import type { Tarea } from '../lib/roles.js';
 import { ejecutar, escribirSalida, numeroIssue, requerida } from './entorno-io.js';
 import { bloquearSiSigue } from './publicar-io.js';
 import { reunirRevision } from './revision-io.js';
-import { reunirTarea } from './tarea-io.js';
+import { comprobarQueEsTarea, reunirTarea } from './tarea-io.js';
 import { retirarVeredicto } from './veredicto-io.js';
 
 async function paraElRevisor(gh: ClienteGitHub, p: { issue: number; etiqueta: string; appLogin: string }): Promise<Tarea> {
@@ -39,6 +40,7 @@ ejecutar(async () => {
   escribirSalida('momento', new Date().toISOString());
   const gh = crearCliente(requerida('GH_TOKEN'), requerida('GITHUB_REPOSITORY'));
   const datos = { issue, etiqueta: values.etiqueta, appLogin: requerida('FACTORY_APP_LOGIN') };
+  await comprobarQueEsTarea(gh, datos);
   const tarea = values.etiqueta === 'factory:en-revision' ? await paraElRevisor(gh, datos) : await reunirTarea(gh, datos);
   mkdirSync(dirname(values.salida), { recursive: true });
   writeFileSync(values.salida, JSON.stringify(tarea));

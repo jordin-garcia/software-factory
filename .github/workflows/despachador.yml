@@ -2,7 +2,7 @@ name: despachador
 
 # Flujo reutilizable al que llama el factory.yml de cada proyecto. Solo conecta: la lógica está en scripts/.
 # Cada rol se parte en un trabajo de agente, sin ningún token de escritura, y uno de publicación, determinista.
-# crear-tareas y la puerta no llevan agente: son un único trabajo determinista cada uno.
+# crear-tareas, la puerta y post-merge no llevan agente: son un único trabajo determinista cada uno.
 on:
   workflow_call:
     inputs:
@@ -607,17 +607,71 @@ jobs:
           retention-days: 1
           overwrite: true
 
+  # El verificador tras el merge: pasa la tarea a fusionada, espera al CI y al despliegue de su commit en main y mira la página publicada.
+  # Si está sana, la da por hecha y libera la siguiente; si no, la bloquea y abre un aviso. Sin agente ni cupo, y sin clonar nada del
+  # producto. El evento de cierre no lo atiende la puerta. No se fía de quién fusionó: el script vuelve a leer el PR por la API.
+  post-merge:
+    if: >-
+      github.event_name == 'pull_request_target' && github.event.action == 'closed' && github.event.pull_request.merged == true &&
+      github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'factory/tarea-')
+    runs-on: ubuntu-24.04
+    # Espera hasta 15 minutos.
+    timeout-minutes: 25
+    concurrency:
+      group: factory-post-merge-${{ github.repository }}-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    outputs:
+      registrar: ${{ steps.verificar.outputs.registrar }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: jordin-garcia/software-factory
+          ref: ${{ inputs.version_factory }}
+          path: .factory-src
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: .factory-src
+      - id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ inputs.app_client_id }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-actions: read
+          permission-contents: read
+          permission-issues: write
+          permission-metadata: read
+          permission-pull-requests: read
+      - id: verificar
+        name: Verificar main
+        working-directory: .factory-src
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          FACTORY_APP_LOGIN: ${{ inputs.app_login }}
+          PR: ${{ github.event.pull_request.number }}
+        run: npx tsx scripts/cli/post-merge.ts --pr "$PR" --resumen "$RUNNER_TEMP/resumen.json"
+      - if: always() && steps.verificar.outputs.registrar == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: resumen
+          path: ${{ runner.temp }}/resumen.json
+          retention-days: 1
+          overwrite: true
+
   # Cada evento lanza un solo rol: el artefacto `resumen` es del único trabajo de publicación que corrió.
-  # La puerta solo deja uno cuando decide algo nuevo.
+  # La puerta y post-merge solo dejan uno cuando tienen algo que registrar.
   registrar:
-    needs: [planificar-publicar, crear-tareas, implementar-publicar, revisar-publicar, puerta]
+    needs: [planificar-publicar, crear-tareas, implementar-publicar, revisar-publicar, puerta, post-merge]
     if: >-
       always() &&
       ((needs.planificar-publicar.result != 'skipped' && needs.planificar-publicar.result != 'cancelled') ||
       (needs.crear-tareas.result != 'skipped' && needs.crear-tareas.result != 'cancelled') ||
       (needs.implementar-publicar.result != 'skipped' && needs.implementar-publicar.result != 'cancelled') ||
       (needs.revisar-publicar.result != 'skipped' && needs.revisar-publicar.result != 'cancelled') ||
-      needs.puerta.outputs.registrar == 'true')
+      needs.puerta.outputs.registrar == 'true' || needs.post-merge.outputs.registrar == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

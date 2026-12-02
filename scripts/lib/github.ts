@@ -10,6 +10,10 @@ export interface PrAbierto { numero: number; rama: string; repo: string; sha: st
 export interface CheckRun { id: number; nombre: string; app: number; suite: number; estado: string; conclusion: string | null; titulo: string }
 /** Un estado de commit. `autor` es la cuenta que lo publicó. */
 export interface EstadoCommit { id: number; contexto: string; estado: string; autor: string }
+/** Una ejecución de un flujo de Actions. `ruta` es su archivo, y `repo`, el de su rama: vacío si era de un fork que ya no existe. */
+export interface EjecucionFlujo { id: number; ruta: string; evento: string; rama: string; repo: string; estado: string; conclusion: string | null }
+/** Un PR ya cerrado. `commit` es el que dejó en la base al fusionarse. */
+export interface Fusion { fusionado: boolean; commit: string | null; base: string; rama: string; repo: string; autor: string }
 
 /** Lo que los envoltorios necesitan de GitHub. Se sustituye por un objeto falso en los tests. */
 export interface ClienteGitHub {
@@ -33,6 +37,10 @@ export interface ClienteGitHub {
   listarPrAbiertos(): Promise<PrAbierto[]>;
   /** `archivos` es cuántos archivos cambia el PR. */
   leerPr(numero: number): Promise<{ abierto: boolean; sha: string; base: string; archivos: number }>;
+  /** Si un PR se fusionó, con qué commit y desde dónde. No dice quién lo fusionó: con la fusión automática, GitHub lo hace en nombre de otro. */
+  leerFusion(numero: number): Promise<Fusion>;
+  /** Todas las ejecuciones de flujos de un commit. */
+  leerEjecuciones(sha: string): Promise<EjecucionFlujo[]>;
   /** Todos los checks de un commit, también los que otros sustituyeron. */
   leerChecks(sha: string): Promise<CheckRun[]>;
   /** Si el commit es la cabeza de un PR que ya se fusionó en main. */
@@ -49,6 +57,8 @@ export interface ClienteGitHub {
   cambiarEtiquetas(numero: number, p: { quitar: string[]; poner: string[] }): Promise<void>;
   comentar(numero: number, cuerpo: string): Promise<void>;
   crearIssue(p: { titulo: string; cuerpo: string; etiquetas: string[] }): Promise<number>;
+  /** Lo cierra como completado. */
+  cerrarIssue(numero: number): Promise<void>;
   /** Publica siempre un check nuevo, que tapa a los anteriores con su nombre. Con `pending` queda sin terminar. */
   publicarCheck(p: { sha: string; nombre: string; conclusion: 'success' | 'failure' | 'neutral' | 'pending'; titulo: string; resumen: string }): Promise<void>;
   publicarEstado(p: { sha: string; contexto: string; estado: 'success' | 'failure' | 'pending' | 'error'; descripcion: string }): Promise<void>;
@@ -78,6 +88,16 @@ export function aCheckRun(c: {
 
 export function aEstadoCommit(e: { id: number; context: string; state: string; creator?: { login: string } | null }): EstadoCommit {
   return { id: e.id, contexto: e.context, estado: e.state, autor: e.creator?.login ?? '' };
+}
+
+export function aEjecucionFlujo(r: {
+  id: number; path: string; event: string; head_branch: string | null; head_repository?: { full_name: string } | null; status: string | null;
+  conclusion: string | null;
+}): EjecucionFlujo {
+  return {
+    id: r.id, ruta: r.path, evento: r.event, rama: r.head_branch ?? '', repo: r.head_repository?.full_name ?? '', estado: r.status ?? '',
+    conclusion: r.conclusion,
+  };
 }
 
 type EtiquetaApi = string | { name?: string | null };
@@ -219,6 +239,17 @@ export function crearCliente(token: string, repositorio: string): ClienteGitHub 
       const { data } = await gh.rest.pulls.get({ ...base, pull_number: numero });
       return { abierto: data.state === 'open', sha: data.head.sha, base: data.base.ref, archivos: data.changed_files };
     },
+    async leerFusion(numero) {
+      const { data } = await gh.rest.pulls.get({ ...base, pull_number: numero });
+      return {
+        fusionado: data.merged, commit: data.merge_commit_sha, base: data.base.ref, rama: data.head.ref, repo: data.head.repo?.full_name ?? '',
+        autor: data.user?.login ?? '',
+      };
+    },
+    async leerEjecuciones(sha) {
+      const datos = await gh.paginate(gh.rest.actions.listWorkflowRunsForRepo, { ...base, head_sha: sha, per_page: 100 });
+      return datos.map(aEjecucionFlujo);
+    },
     async listarPrAbiertos() {
       const datos = await gh.paginate(gh.rest.pulls.list, { ...base, state: 'open', per_page: 100 });
       return datos.map(aPrAbierto);
@@ -272,6 +303,9 @@ export function crearCliente(token: string, repositorio: string): ClienteGitHub 
     async crearIssue({ titulo, cuerpo, etiquetas }) {
       const { data } = await gh.rest.issues.create({ ...base, title: titulo, body: cuerpo, labels: etiquetas });
       return data.number;
+    },
+    async cerrarIssue(numero) {
+      await gh.rest.issues.update({ ...base, issue_number: numero, state: 'closed', state_reason: 'completed' });
     },
     async publicarCheck({ sha, nombre, conclusion, titulo, resumen }) {
       // Nunca se actualiza uno que ya está: GitHub responde que sí al devolver un success a in_progress, pero lo deja como estaba.
