@@ -109,9 +109,11 @@ export const tituloIncidencia = (pr: number): string => `Main no está sana tras
  */
 export function comoSeguir(tarea: string, especificacion: number | null): string {
   return `deja \`factory:hecha\` como única etiqueta de estado de ${tarea}`
-    + (especificacion === null ? '' : `. Después, para que siga la cola de #${especificacion}, deja \`factory:plan-aprobado\` `
-      + 'como su única etiqueta de estado (si era su última tarea, deja `factory:hecha` y ciérrala)');
+    + (especificacion === null ? '' : `. Después, para que siga la cola de #${especificacion}, ${seguirLaCola}`);
 }
+
+/** Lo que se pide en la especificación para que siga su cola. */
+export const seguirLaCola = 'deja `factory:plan-aprobado` como su única etiqueta de estado (si era su última tarea, deja `factory:hecha` y ciérrala)';
 
 /** Quita los delimitadores de comentario HTML hasta que no quede ninguno: lo que rodea a uno puede formar otro. */
 function sinComentarios(t: string): string {

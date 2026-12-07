@@ -14,11 +14,20 @@ import type { RepoTarea } from './parche-io.js';
  * su decisión manda. Devuelve el estado en el que queda. El origen es 'sistema', salvo que se diga otro.
  */
 export async function pasarA(gh: ClienteGitHub, issue: number, p: { de: string; a: string; motivo: string; origen?: Origen }): Promise<string> {
-  const { estado, sigue } = await leerSiSigue(gh, issue, p.de);
-  if (!sigue) return estado ?? 'sin estado';
+  return (await intentarPasarA(gh, issue, p)).estado;
+}
+
+/**
+ * Como pasarA, pero dice además si fue ella quien lo cambió y si el issue estaba abierto. Hace falta cuando el estado que queda no basta
+ * para saberlo: si ya estaba en el estado de destino, pasarA devuelve lo mismo que si lo hubiera cambiado.
+ */
+export async function intentarPasarA(gh: ClienteGitHub, issue: number, p: { de: string; a: string; motivo: string; origen?: Origen }):
+  Promise<{ escrito: boolean; estado: string; abierto: boolean }> {
+  const { estado, sigue, issue: leido } = await leerSiSigue(gh, issue, p.de);
+  if (!sigue) return { escrito: false, estado: estado ?? 'sin estado', abierto: leido.abierto };
   await gh.cambiarEtiquetas(issue, { quitar: [p.de], poner: [p.a] });
   await gh.comentar(issue, comentarioTransicion({ de: p.de, a: p.a, origen: p.origen ?? 'sistema', motivo: p.motivo }));
-  return p.a;
+  return { escrito: true, estado: p.a, abierto: true };
 }
 
 /** Bloquea el issue tras un error, salvo que su estado ya sea otro. */

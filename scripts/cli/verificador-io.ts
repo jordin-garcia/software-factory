@@ -7,10 +7,10 @@ import { especificacionCompleta, leerTarea, situacionIndice } from '../lib/tarea
 import type { Resultado } from '../lib/tipos.js';
 import {
   CI, DESPLIEGUE, type EntradaSalud, comoSeguir, cuerpoIncidencia, decidirInicio, estadoDeFlujo, evaluarSalud, leerMarcadorIncidencia, leerUrlDespliegue, seguirEsperando,
-  tituloIncidencia,
+  seguirLaCola, tituloIncidencia,
 } from '../lib/verificador.js';
 import { validarAppLogin } from './permisos-io.js';
-import { leerSiSigue, pasarA } from './publicar-io.js';
+import { intentarPasarA, leerSiSigue, pasarA } from './publicar-io.js';
 import { leerEstadosTareas, liberar } from './tareas-io.js';
 
 const ESPERANDO = 'factory:esperando-aprobacion';
@@ -86,16 +86,19 @@ export async function verificarFusion(gh: ClienteGitHub, p: EntradaVerificar): P
   if (issue.autor === p.appLogin && !tarea) return sinMirar(estado, 'termino', 'el issue lo abrió la factory y no es una tarea');
   const especificacion = tarea?.especificacion ?? null;
 
-  const inicio = decidirInicio(estado, issue.abierto);
-  if (inicio.accion === 'nada') {
-    // No se puede bloquear sin un estado del que partir, pero que se sepa que se fusionó.
-    await gh.comentar(p.issue, `Se fusionó el PR #${p.pr}, pero ${inicio.motivo}: la factory no verifica main ni libera la tarea siguiente. ${queHacer(especificacion)}.`);
-    return sinMirar(estado, 'termino', inicio.motivo);
-  }
-  const bloquear = async (de: string, motivo: string) => {
-    const final = await pasarA(gh, p.issue, { de, a: BLOQUEADA, motivo: `PR #${p.pr}: ${motivo}. ${queHacer(especificacion)}` });
-    return sinMirar(final, final === BLOQUEADA ? 'bloqueada' : 'termino', motivo);
+  // No se puede bloquear sin un estado del que partir, pero que se sepa que se fusionó.
+  const avisar = async (estadoAhora: string | null, porque: string): Promise<Verificacion> => {
+    await gh.comentar(p.issue, `Se fusionó el PR #${p.pr}, pero ${porque}: la factory no verifica main ni libera la tarea siguiente. ${queHacer(especificacion)}.`);
+    return sinMirar(estadoAhora, 'termino', porque);
   };
+  // Si quedó en un estado del que no se parte (cerrada, bloqueada, sin un único estado), se dice cuál; si no, que cambió.
+  const cambio = (estadoAhora: string, abierto: boolean) => {
+    const d = decidirInicio(estadoAhora, abierto);
+    return avisar(estadoAhora, d.accion === 'nada' ? d.motivo : 'la tarea cambió mientras se fusionaba su PR');
+  };
+
+  const inicio = decidirInicio(estado, issue.abierto);
+  if (inicio.accion === 'nada') return avisar(estado, inicio.motivo);
   // Ya está hecha: no se mira main.
   const liberarHecha = async (abierto: boolean) => {
     if (abierto) await gh.cerrarIssue(p.issue);
@@ -103,18 +106,25 @@ export async function verificarFusion(gh: ClienteGitHub, p: EntradaVerificar): P
     await cerrarAvisos(gh, p, `La tarea #${p.issue} ya está hecha: se cierra este aviso.`);
     return sinMirar(HECHA, 'termino', await seguirCola(gh, p, especificacion));
   };
+  // Si no fue ella quien la bloqueó (pasarA devolvería factory:bloqueada igual), que quede dicho que se fusionó; si la dieron por hecha, sigue.
+  const bloquear = async (de: string, motivo: string): Promise<Verificacion> => {
+    const r = await intentarPasarA(gh, p.issue, { de, a: BLOQUEADA, motivo: `PR #${p.pr}: ${motivo}. ${queHacer(especificacion)}` });
+    if (r.escrito) return sinMirar(BLOQUEADA, 'bloqueada', motivo);
+    return r.estado === HECHA ? liberarHecha(r.abierto) : cambio(r.estado, r.abierto);
+  };
   if (inicio.accion === 'bloquear') return bloquear(estado!, inicio.motivo);
   if (inicio.accion === 'liberar') return liberarHecha(issue.abierto);
 
   if (estado === ESPERANDO) {
-    const final = await pasarA(gh, p.issue, { de: ESPERANDO, a: FUSIONADA, motivo: `PR #${p.pr} fusionado en main con ${p.sha.slice(0, 7)}` });
+    const r = await intentarPasarA(gh, p.issue, { de: ESPERANDO, a: FUSIONADA, motivo: `PR #${p.pr} fusionado en main con ${p.sha.slice(0, 7)}` });
+    const final = r.estado;
     if (final !== FUSIONADA) {
       // La puerta pudo pedir cambios mientras se fusionaba: con el PR ya fusionado, el implementador no tiene nada que hacer.
-      // Se trata como abierta: si una persona la cerró, cerrarla otra vez no cambia nada.
-      const otra = decidirInicio(final, true);
+      const otra = decidirInicio(final, r.abierto);
       if (otra.accion === 'bloquear') return bloquear(final, `pasó a \`${final}\` mientras se fusionaba su PR: no se verifica ni se libera nada`);
-      if (otra.accion === 'liberar') return liberarHecha(true);
-      return sinMirar(final, 'termino', 'la tarea cambió: no se sigue');
+      if (otra.accion === 'liberar') return liberarHecha(r.abierto);
+      // Cerrada, bloqueada, sin un único estado o una lectura atrasada.
+      return cambio(final, r.abierto);
     }
   }
   const salud = await medirSalud(gh, p);
@@ -124,6 +134,8 @@ export async function verificarFusion(gh: ClienteGitHub, p: EntradaVerificar): P
     await p.dormir(ENTRE_LECTURAS_MS);
     ahora = await leerSiSigue(gh, p.issue, FUSIONADA);
   }
+  // Si una persona la dio por hecha mientras tanto, se cierra y sigue la cola, como en las demás carreras hacia hecha.
+  if (!ahora.sigue && ahora.estado === HECHA) return { ...await liberarHecha(ahora.issue.abierto), datos: salud };
   if (!ahora.sigue) return { estado: ahora.estado ?? 'sin estado', resultado: 'termino', motivo: 'la tarea cambió mientras se verificaba: no se sigue', datos: salud };
 
   if (salud.sana) {
@@ -135,10 +147,13 @@ export async function verificarFusion(gh: ClienteGitHub, p: EntradaVerificar): P
   }
 
   const aviso = await abrirIncidencia(gh, p, { especificacion, motivos: salud.motivos });
-  const final = await pasarA(gh, p.issue, {
+  const r = await intentarPasarA(gh, p.issue, {
     de: FUSIONADA, a: BLOQUEADA, motivo: `main no está sana tras fusionar el PR #${p.pr}. Detalles en #${aviso}: ${salud.motivos.join(' ')}`,
   });
-  return { estado: final, resultado: final === BLOQUEADA ? 'bloqueada' : 'termino', motivo: `main no está sana: aviso en #${aviso}`, datos: salud };
+  // Abrir el aviso lleva un momento: si una persona la dio por hecha entre tanto, se cierra, con el aviso, y sigue la cola.
+  if (!r.escrito && r.estado === HECHA) return { ...await liberarHecha(r.abierto), datos: salud };
+  if (!r.escrito) return { estado: r.estado, resultado: 'termino', motivo: `main no está sana (aviso en #${aviso}), pero la tarea cambió: no se bloquea`, datos: salud };
+  return { estado: BLOQUEADA, resultado: 'bloqueada', motivo: `main no está sana: aviso en #${aviso}`, datos: salud };
 }
 
 /** Espera a que el CI y el despliegue del commit terminen, como mucho ESPERA_MAXIMA_MS, y decide. */
@@ -214,9 +229,12 @@ async function seguirCola(gh: ClienteGitHub, p: EntradaVerificar, especificacion
   switch (r.tipo) {
     case 'liberada': return `le toca a #${r.numero}`;
     case 'nada': return 'la tarea que toca ya está en marcha o espera a una persona';
-    case 'atascada':
-      await pasarA(gh, especificacion, { de: EN_CURSO, a: BLOQUEADA, motivo: `${r.motivo}. Cuando esté corregido, deja \`factory:plan-aprobado\` como única etiqueta de estado` });
-      return `no se sabe qué tarea toca en #${especificacion}: se bloquea`;
+    case 'atascada': {
+      const b = await intentarPasarA(gh, especificacion, {
+        de: EN_CURSO, a: BLOQUEADA, motivo: `${r.motivo}. Cuando esté corregido, deja \`factory:plan-aprobado\` como única etiqueta de estado`,
+      });
+      return `no se sabe qué tarea toca en #${especificacion}${b.escrito ? ': se bloquea' : ', pero cambió: no se bloquea'}`;
+    }
     case 'completa': {
       const final = await pasarA(gh, especificacion, { de: EN_CURSO, a: HECHA, motivo: 'todas sus tareas están hechas y verificadas' });
       if (final !== HECHA) return `#${especificacion} cambió: no se cierra`;
@@ -229,8 +247,21 @@ async function seguirCola(gh: ClienteGitHub, p: EntradaVerificar, especificacion
         await gh.cerrarIssue(especificacion);
         return `#${especificacion} completa`;
       }
+      if (r.estado === HECHA) return `#${especificacion} ya está hecha: no se libera nada`;
+      await avisarDetenida(gh, p.issue, especificacion, p.appLogin, r.estado);
       return `#${especificacion} está en \`${r.estado}\`: no se libera nada`;
   }
+}
+
+/** Lo decidió una persona, pero tiene que saber que la cola no sigue sola. Una vez: relanzar no lo repite. */
+async function avisarDetenida(gh: ClienteGitHub, tarea: number, especificacion: number, appLogin: string, estado: string): Promise<void> {
+  const { abierto } = await gh.leerIssue(especificacion);
+  // Ya está hecho lo que pediría: al aprobarla, crearTareas libera la que toca.
+  if (abierto && estado === 'factory:plan-aprobado') return;
+  const texto = `La tarea #${tarea} quedó hecha, pero esta especificación no está abierta en \`${EN_CURSO}\`: la factory no libera la tarea siguiente. `
+    + `Para que siga, ${abierto ? '' : 'reábrela y '}${seguirLaCola}.`;
+  if ((await gh.leerComentarios(especificacion)).some(c => c.autor === appLogin && c.cuerpo === texto)) return;
+  await gh.comentar(especificacion, texto);
 }
 
 async function completaYAbierta(gh: ClienteGitHub, especificacion: number, appLogin: string): Promise<boolean> {

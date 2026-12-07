@@ -54,8 +54,8 @@ export async function liberar(gh: ClienteGitHub, especificacion: number, appLogi
   const primera = primeraSinHacer(indice, estados)!;
   const atascada: Liberacion = {
     tipo: 'atascada',
-    motivo: `la tarea #${primera} está cerrada sin hacer, no tiene un único estado o no es de esta especificación: reábrela, `
-      + 'corrígela o, si ya no hace falta, ponle `factory:hecha`',
+    motivo: `la tarea #${primera} está cerrada sin hacer, no tiene un único estado o no es de esta especificación: deja `
+      + '`factory:pendiente` como su única etiqueta de estado y reábrela si está cerrada. Si ya no hace falta, deja `factory:hecha` como su única etiqueta de estado',
   };
   if (numero === null) {
     const otras = fueraDeTurno(indice, estados);

@@ -489,6 +489,21 @@ describe('verificarFusion', () => {
       expect(f.ultimo(20)).not.toContain('sana');
     });
 
+    // Como en las demás carreras hacia hecha: se cierra, se cierra el aviso y sigue la cola.
+    test('si una persona la da por hecha mientras se abre el aviso, la cierra, cierra el aviso y libera la siguiente', async () => {
+      const f = falso({ ...rojo, antes: { 'crearIssue 1': r => { r.issues.get(T1)!.etiquetas = ['factory:hecha']; } } });
+      expect(await verificar(f)).toMatchObject({ estado: 'factory:hecha', resultado: 'termino', datos: { sana: false } });
+      expect(f.abierto(T1)).toBe(false);
+      expect(f.abierto(11)).toBe(false);
+      expect(f.etiquetas(T2)).toEqual(['factory:implementar']);
+    });
+
+    test('si una persona la cambia a otra cosa mientras se abre el aviso, no la toca ni dice que la bloqueó', async () => {
+      const f = falso({ ...rojo, antes: { 'crearIssue 1': r => { r.issues.get(T1)!.etiquetas = ['factory:bloqueada']; } } });
+      expect(await verificar(f)).toMatchObject({ estado: 'factory:bloqueada', resultado: 'termino' });
+      expect(f.transicion(T1)).toMatchObject({ a: 'factory:fusionada' });
+    });
+
     // Lo que dice el aviso tiene que dejar la factory siguiendo sola.
     test('si una persona hace lo que dice el aviso, en ese orden, la cola sigue', async () => {
       const f = falso(rojo);
@@ -657,18 +672,176 @@ describe('verificarFusion', () => {
       expect(f.etiquetas(T2)).toEqual(['factory:implementar']);
     });
 
-    test('si antes de pasarla a fusionada la bloquea una persona, la deja', async () => {
-      const f = falso({ antes: { 'leerIssue 2': r => { r.issues.get(T1)!.etiquetas = ['factory:bloqueada']; } } });
-      expect(await verificar(f)).toMatchObject({ estado: 'factory:bloqueada', resultado: 'termino' });
-      expect(f.repo.escrituras).toEqual([]);
+    test('si antes de pasarla a fusionada una persona la da por hecha y la cierra, libera la siguiente sin volver a cerrarla', async () => {
+      const f = falso({ antes: { 'leerIssue 2': r => { Object.assign(r.issues.get(T1)!, { etiquetas: ['factory:hecha'], abierto: false }); } } });
+      await verificar(f);
+      expect(f.repo.escrituras).toEqual([`#${T2} factory:implementar`, `#${T2} comentario`]);
     });
 
-    test('si la especificación ya no está en curso, no libera ni la cierra', async () => {
+    // Como al principio: sin un estado del que partir no se toca, pero queda dicho que el PR se fusionó.
+    test.each<[string, (t: Issue) => void, string]>([
+      ['la bloquea una persona', t => { t.etiquetas = ['factory:bloqueada']; }, 'la tarea está bloqueada'],
+      ['le quita el estado', t => { t.etiquetas = []; }, 'la tarea no tiene un único estado de tarea'],
+      ['le deja dos estados', t => { t.etiquetas = ['factory:esperando-aprobacion', 'factory:implementar']; }, 'la tarea no tiene un único estado de tarea'],
+      ['la cierra', t => { t.abierto = false; }, 'la tarea está cerrada sin hacer'],
+    ])('si antes de pasarla a fusionada %s, no la toca, pero comenta que se fusionó y por qué', async (_, cambiar, motivo) => {
+      const f = falso({ antes: { 'leerIssue 2': r => cambiar(r.issues.get(T1)!) } });
+      expect(await verificar(f)).toMatchObject({ resultado: 'termino', motivo, datos: { sana: null } });
+      expect(f.ultimo(T1)).toContain(motivo);
+      expect(f.repo.escrituras).toEqual([`#${T1} comentario`]);
+      expect(f.ultimo(T1)).toContain(`Se fusionó el PR #${PR}`);
+      expect(f.ultimo(T1)).toContain('Después, para que siga la cola de #1');
+    });
+
+    // Una lectura atrasada en pasarA: ve un estado anterior, y al ir a bloquear ya no está.
+    test('si al ir a bloquear la tarea ya no está en ese estado, no la toca, pero comenta que se fusionó', async () => {
+      const f = falso({
+        antes: {
+          'leerIssue 2': r => { r.issues.get(T1)!.etiquetas = ['factory:en-revision']; },
+          'leerIssue 3': r => { r.issues.get(T1)!.etiquetas = ['factory:esperando-aprobacion']; },
+        },
+      });
+      const r = await verificar(f);
+      expect(r).toMatchObject({ estado: 'factory:esperando-aprobacion', resultado: 'termino', datos: { sana: null } });
+      expect(r.motivo).not.toContain('pasó a');
+      expect(f.repo.escrituras).toEqual([`#${T1} comentario`]);
+      expect(f.ultimo(T1)).toContain(`Se fusionó el PR #${PR}`);
+      expect(f.ultimo(T1)).toContain('Después, para que siga la cola de #1');
+    });
+
+    test('si una persona la bloquea justo cuando se iba a bloquear al empezar, comenta que se fusionó', async () => {
+      const f = falso({
+        tareas: [{ numero: T1, etiquetas: ['factory:implementar'] }],
+        antes: { 'leerIssue 2': r => { r.issues.get(T1)!.etiquetas = ['factory:bloqueada']; } },
+      });
+      expect(await verificar(f)).toMatchObject({ estado: 'factory:bloqueada', resultado: 'termino' });
+      expect(f.repo.escrituras).toEqual([`#${T1} comentario`]);
+      expect(f.ultimo(T1)).toContain(`Se fusionó el PR #${PR}`);
+    });
+
+    test('si una persona la da por hecha justo cuando se iba a bloquear, la cierra y libera la siguiente', async () => {
+      const f = falso({
+        tareas: [{ numero: T1, etiquetas: ['factory:implementar'] }],
+        antes: { 'leerIssue 2': r => { r.issues.get(T1)!.etiquetas = ['factory:hecha']; } },
+      });
+      expect(await verificar(f)).toMatchObject({ estado: 'factory:hecha', resultado: 'termino' });
+      expect(f.abierto(T1)).toBe(false);
+      expect(f.etiquetas(T2)).toEqual(['factory:implementar']);
+    });
+
+    test('si una persona la da por hecha y la cierra justo cuando se iba a bloquear, no la vuelve a cerrar', async () => {
+      const f = falso({
+        tareas: [{ numero: T1, etiquetas: ['factory:implementar'] }],
+        antes: { 'leerIssue 2': r => { Object.assign(r.issues.get(T1)!, { etiquetas: ['factory:hecha'], abierto: false }); } },
+      });
+      await verificar(f);
+      expect(f.repo.escrituras).toEqual([`#${T2} factory:implementar`, `#${T2} comentario`]);
+    });
+
+    test('si una persona la cierra justo cuando se iba a bloquear, comenta que se fusionó y que está cerrada', async () => {
+      const f = falso({
+        tareas: [{ numero: T1, etiquetas: ['factory:implementar'] }],
+        antes: { 'leerIssue 2': r => { r.issues.get(T1)!.abierto = false; } },
+      });
+      expect(await verificar(f)).toMatchObject({ estado: 'factory:implementar', resultado: 'termino', motivo: 'la tarea está cerrada sin hacer' });
+      expect(f.repo.escrituras).toEqual([`#${T1} comentario`]);
+    });
+
+    // Se leyó en su estado, pero al bloquear (pasarA vuelve a leer) ya no lo estaba.
+    test('si la tarea cambia entre la lectura y el bloqueo, no la toca, pero comenta que se fusionó', async () => {
+      const f = falso({
+        tareas: [{ numero: T1, etiquetas: ['factory:implementar'] }],
+        antes: { 'leerIssue 2': r => { r.issues.get(T1)!.etiquetas = []; } },
+      });
+      expect(await verificar(f)).toMatchObject({ estado: 'sin estado', resultado: 'termino' });
+      expect(f.repo.escrituras).toEqual([`#${T1} comentario`]);
+      expect(f.ultimo(T1)).toContain(`Se fusionó el PR #${PR}`);
+    });
+
+    test('si la especificación ya no está en curso, no libera ni la cierra, pero lo dice en ella', async () => {
       const f = falso({ especificacion: { etiquetas: ['factory:bloqueada'] } });
       expect(await verificar(f)).toMatchObject({ estado: 'factory:hecha' });
       expect(f.etiquetas(T2)).toEqual(['factory:pendiente']);
       expect(f.etiquetas(E)).toEqual(['factory:bloqueada']);
       expect(f.abierto(E)).toBe(true);
+      expect(f.ultimo(E)).toContain(`La tarea #${T1} quedó hecha`);
+      expect(f.ultimo(E)).toContain('no está abierta en `factory:en-curso`');
+      expect(f.ultimo(E)).toContain('deja `factory:plan-aprobado` como su única etiqueta de estado');
+      expect(f.ultimo(E)).toContain('si era su última tarea, deja `factory:hecha` y ciérrala');
+      // No es una transición: no lleva marcador.
+      expect(f.transicion(E)).toBeNull();
+    });
+
+    test('si la especificación está cerrada, el comentario pide reabrirla, y hacerlo deja la cola siguiendo', async () => {
+      const f = falso({ especificacion: { abierto: false } });
+      await verificar(f);
+      expect(f.ultimo(E)).toContain('reábrela y deja `factory:plan-aprobado`');
+      Object.assign(f.repo.issues.get(E)!, { abierto: true, etiquetas: ['factory:plan-aprobado'] });
+      await crearTareas(f.cliente, { especificacion: E, etiqueta: 'factory:plan-aprobado', appLogin: APP });
+      expect(f.etiquetas(T2)).toEqual(['factory:implementar']);
+    });
+
+    test('abierta, no pide reabrirla', async () => {
+      const f = falso({ especificacion: { etiquetas: ['factory:bloqueada'] } });
+      await verificar(f);
+      expect(f.ultimo(E)).not.toContain('reábrela');
+    });
+
+    test('si ya se dejó la especificación en plan aprobado, no pide hacerlo otra vez', async () => {
+      const f = falso({ especificacion: { etiquetas: ['factory:plan-aprobado'] } });
+      await verificar(f);
+      expect(f.repo.comentarios.get(E)!.filter(c => c.cuerpo.includes('quedó hecha'))).toEqual([]);
+    });
+
+    test('cerrada en plan aprobado, sí: hay que reabrirla', async () => {
+      const f = falso({ especificacion: { etiquetas: ['factory:plan-aprobado'], abierto: false } });
+      await verificar(f);
+      expect(f.ultimo(E)).toContain('reábrela');
+    });
+
+    test('al relanzar no repite el comentario en la especificación', async () => {
+      const f = falso({ especificacion: { etiquetas: ['factory:bloqueada'] } });
+      await verificar(f);
+      await verificar(f);
+      expect(f.repo.comentarios.get(E)!.filter(c => c.cuerpo.includes(`La tarea #${T1} quedó hecha`))).toHaveLength(1);
+    });
+
+    test('el mismo texto escrito por otra cuenta no cuenta: lo dice igual', async () => {
+      const f = falso({ especificacion: { etiquetas: ['factory:bloqueada'] } });
+      await verificar(f);
+      const texto = f.ultimo(E);
+      f.repo.comentarios.set(E, f.repo.comentarios.get(E)!.map(c => (c.cuerpo === texto ? { ...c, autor: 'ana' } : c)));
+      await verificar(f);
+      expect(f.repo.comentarios.get(E)!.filter(c => c.cuerpo === texto).map(c => c.autor)).toEqual(['ana', APP]);
+    });
+
+    // Lo que dice el verificador de una carrera hacia hecha: se cierra y se libera la siguiente.
+    test('si una persona la da por hecha mientras se espera al CI, la cierra y libera la siguiente', async () => {
+      const f = falso({
+        ejecuciones: v => (v < 2 ? [run({ estado: 'in_progress', conclusion: null })] : [verde(CI, 1), verde(DESPLIEGUE, 2)]),
+        antes: { 'leerEjecuciones 2': r => { r.issues.get(T1)!.etiquetas = ['factory:hecha']; } },
+      });
+      expect(await verificar(f)).toMatchObject({ estado: 'factory:hecha', resultado: 'termino', datos: { sana: true } });
+      expect(f.abierto(T1)).toBe(false);
+      expect(f.etiquetas(T2)).toEqual(['factory:implementar']);
+    });
+
+    test('si una persona la da por hecha y la cierra mientras se espera al CI, libera la siguiente sin volver a cerrarla', async () => {
+      const f = falso({
+        ejecuciones: v => (v < 2 ? [run({ estado: 'in_progress', conclusion: null })] : [verde(CI, 1), verde(DESPLIEGUE, 2)]),
+        antes: { 'leerEjecuciones 2': r => { Object.assign(r.issues.get(T1)!, { etiquetas: ['factory:hecha'], abierto: false }); } },
+      });
+      await verificar(f);
+      expect(f.repo.escrituras.filter(e => e === `#${T1} cerrar`)).toEqual([]);
+      expect(f.etiquetas(T2)).toEqual(['factory:implementar']);
+    });
+
+    test('si la especificación ya no está en curso y una persona hace lo que dice, la cola sigue', async () => {
+      const f = falso({ especificacion: { etiquetas: ['factory:bloqueada'] } });
+      await verificar(f);
+      f.repo.issues.get(E)!.etiquetas = ['factory:plan-aprobado'];
+      await crearTareas(f.cliente, { especificacion: E, etiqueta: 'factory:plan-aprobado', appLogin: APP });
+      expect(f.etiquetas(T2)).toEqual(['factory:implementar']);
     });
   });
 
@@ -680,6 +853,75 @@ describe('verificarFusion', () => {
       expect(f.ultimo(E)).toContain('deja `factory:plan-aprobado` como única etiqueta de estado');
       expect(f.ultimo(E)).not.toContain('vuelve a poner');
       expect(f.transicion(E)).toEqual({ de: 'factory:en-curso', a: 'factory:bloqueada', origen: 'sistema' });
+    });
+
+    // La tarea 2 de 3 está cerrada sin hacer: no se sabe si toca. Lo que dice el bloqueo tiene que dejar la cola siguiendo.
+    test.each<[string, Partial<Issue>]>([
+      ['cerrada sin hacer', { etiquetas: ['factory:pendiente'], abierto: false }],
+      ['con dos estados', { etiquetas: ['factory:pendiente', 'factory:implementar'] }],
+    ])('si una tarea anterior está %s, lo que dice el bloqueo, seguido al pie de la letra, deja la cola siguiendo', async (_, t2) => {
+      const T3 = 12;
+      const f = falso({
+        indice: renderizarIndiceTareas([{ numero: T1, orden: 1 }, { numero: T2, orden: 2 }, { numero: T3, orden: 3 }]),
+        tareas: [
+          { numero: T1, cuerpo: cuerpoTarea(tareaPlan, E, 1, 3) },
+          { numero: T2, cuerpo: cuerpoTarea(tareaPlan, E, 2, 3), ...t2 },
+          { numero: T3, cuerpo: cuerpoTarea(tareaPlan, E, 3, 3), etiquetas: ['factory:pendiente'] },
+        ],
+      });
+      await verificar(f);
+      expect(f.etiquetas(E)).toEqual(['factory:bloqueada']);
+      const dice = f.ultimo(E);
+      expect(dice).not.toMatch(/ponle|vuelve a poner/);
+      expect(dice).toContain(`#${T2}`);
+      expect(dice).toContain('deja `factory:hecha` como su única etiqueta de estado');
+      // Lo que dice, en su orden: la tarea que sobra, hecha; la especificación, otra vez aprobada.
+      f.repo.issues.get(T2)!.etiquetas = ['factory:hecha'];
+      f.repo.issues.get(E)!.etiquetas = ['factory:plan-aprobado'];
+      expect(await crearTareas(f.cliente, { especificacion: E, etiqueta: 'factory:plan-aprobado', appLogin: APP }))
+        .toMatchObject({ estado: 'factory:en-curso', motivo: `tareas creadas; le toca a #${T3}` });
+      expect(f.etiquetas(T3)).toEqual(['factory:implementar']);
+    });
+
+    // Si la corrigiera quitando pendiente, quedaría en implementar sin que nadie la trabajara: el texto dice cuál dejar.
+    test.each<[string, Partial<Issue>]>([
+      ['cerrada sin hacer', { etiquetas: ['factory:pendiente'], abierto: false }],
+      ['con dos estados', { etiquetas: ['factory:pendiente', 'factory:implementar'] }],
+    ])('si una tarea anterior está %s y se deja en pendiente, como dice el bloqueo, se libera', async (_, t2) => {
+      const T3 = 12;
+      const f = falso({
+        indice: renderizarIndiceTareas([{ numero: T1, orden: 1 }, { numero: T2, orden: 2 }, { numero: T3, orden: 3 }]),
+        tareas: [
+          { numero: T1, cuerpo: cuerpoTarea(tareaPlan, E, 1, 3) },
+          { numero: T2, cuerpo: cuerpoTarea(tareaPlan, E, 2, 3), ...t2 },
+          { numero: T3, cuerpo: cuerpoTarea(tareaPlan, E, 3, 3), etiquetas: ['factory:pendiente'] },
+        ],
+      });
+      await verificar(f);
+      expect(f.ultimo(E)).toContain('deja `factory:pendiente` como su única etiqueta de estado y reábrela si está cerrada');
+      Object.assign(f.repo.issues.get(T2)!, { abierto: true, etiquetas: ['factory:pendiente'] });
+      f.repo.issues.get(E)!.etiquetas = ['factory:plan-aprobado'];
+      await crearTareas(f.cliente, { especificacion: E, etiqueta: 'factory:plan-aprobado', appLogin: APP });
+      expect(f.etiquetas(T2)).toEqual(['factory:implementar']);
+      expect(f.etiquetas(T3)).toEqual(['factory:pendiente']);
+    });
+
+    test('si la especificación cambia antes de bloquearla, no la toca y no dice que se bloquea', async () => {
+      const f = falso({ indice: null, antes: { 'leerComentarios *': r => { r.issues.get(E)!.etiquetas = ['factory:bloqueada']; } } });
+      const r = await verificar(f);
+      expect(r.motivo).toContain('pero cambió: no se bloquea');
+      expect(f.transicion(E)).toBeNull();
+    });
+
+    // Reabierta tal cual, una tarea cerrada en implementar parecería en marcha y nadie la trabajaría.
+    test('si una tarea anterior se cerró a medias, el bloqueo dice con qué estado reabrirla, y hacerlo la libera', async () => {
+      const f = falso({ tareas: [{ numero: T2, etiquetas: ['factory:implementar'], abierto: false }] });
+      await verificar(f);
+      expect(f.ultimo(E)).toContain('deja `factory:pendiente` como su única etiqueta de estado y reábrela si está cerrada');
+      Object.assign(f.repo.issues.get(T2)!, { abierto: true, etiquetas: ['factory:pendiente'] });
+      f.repo.issues.get(E)!.etiquetas = ['factory:plan-aprobado'];
+      await crearTareas(f.cliente, { especificacion: E, etiqueta: 'factory:plan-aprobado', appLogin: APP });
+      expect(f.etiquetas(T2)).toEqual(['factory:implementar']);
     });
 
     test('si la siguiente ya está en marcha, no hace nada', async () => {
