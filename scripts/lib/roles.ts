@@ -3,7 +3,7 @@ import type { RevisionExterna } from './revisor-externo/tipos.js';
 import type { RolAgente } from './tipos.js';
 
 /** Versión fija de Claude Code. La sube el flujo semanal actualizar-claude-code.yml con un PR. */
-export const VERSION_CLAUDE_CODE = '2.1.332';
+export const VERSION_CLAUDE_CODE = '2.1.337';
 
 /** `esquema` es el JSON Schema de la salida estructurada, como texto. */
 export interface ConfigRol { modelo: string; maxTurnos: number; herramientas: string[]; esquema: string | null }
