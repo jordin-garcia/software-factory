@@ -94,6 +94,8 @@ Si se prefiere no tocar la puerta, (b) con una ventana para el PR de `proyecto-p
 
 (a) solo tiene sentido como parche temporal para `proyecto-prueba`, y antes habría que confirmar que `allowed_events` con los seis eventos no rompe nada.
 
+**Decisión de la persona operadora (2026-12-07):** (b), con la puerta ampliada para aceptar el `factory.yml` de la plantilla en los PR del despachador. Sin política y sin ventana.
+
 ## Lo que no se ha verificado
 
 - Si `pull_request_review` y `status` siguen funcionando: no ha habido ninguno desde el 2026-12-02.
