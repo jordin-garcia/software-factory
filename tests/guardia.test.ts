@@ -207,7 +207,7 @@ describe('leerEvento', () => {
   test('lee un issue etiquetado', () =>
     expect(leerEvento('issues', evento)).toEqual({ issue: 7, etiqueta: 'factory:lista', actor: 'ana' }));
 
-  test.each(['pull_request_target', 'pull_request_review', 'workflow_run', 'status', 'schedule'])(
+  test.each(['pull_request', 'pull_request_target', 'pull_request_review', 'workflow_run', 'status', 'schedule'])(
     'el evento %s no es de la guardia', nombre => expect(leerEvento(nombre, evento)).toBeNull());
 
   test('otra acción sobre un issue no es de la guardia', () =>

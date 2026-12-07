@@ -1086,6 +1086,46 @@ describe('las actualizaciones del despachador', () => {
     expect(await f.atender()).toMatchObject({ conclusion: 'pending', registro: null });
     expect(f.llamadas).toEqual(['factory/aprobacion pending', 'factory/clasificador success']);
   });
+
+  // Lo que escribe actualizar-despachador: así le llegan al proyecto también los cambios de la plantilla, como sus eventos.
+  describe('con la plantilla de la factory', () => {
+    const PLANTILLA = 'on:\n  pull_request:\nuses: __PROPIETARIO__/__REPO_FACTORY__/.github/workflows/despachador.yml@__SHA_FACTORY__\nversion_factory: __SHA_FACTORY__\n';
+    const ymlRepo = (sha: string, evento: string) => `on:\n  ${evento}:\nuses: x/y/.github/workflows/despachador.yml@${sha}\nversion_factory: ${sha}\n`;
+    const conPlantilla = { main: { ...enMain, [FACTORY]: ymlRepo(OTRO, 'pull_request_target') }, rama: { [FACTORY]: ymlRepo(NUEVO, 'pull_request') } };
+    const fijarPlantilla: ArchivoCambiado = { ruta: FACTORY, adiciones: 3, eliminaciones: 3 };
+
+    test('la aprueba una persona aunque cambie más que el commit', async () => {
+      const f = con({ ...conPlantilla, archivos: [fijarPlantilla], revisiones: [aprueba] });
+      expect(await f.atender({ plantilla: PLANTILLA })).toEqual({ pr: 12, conclusion: 'success', motivo: 'lo aprobó una persona', registro: null });
+      expect(f.ultimo('factory/clasificador')!.titulo).toBe('Riesgo alto');
+    });
+    test('sin aprobación, espera', async () => {
+      const f = con({ ...conPlantilla, archivos: [fijarPlantilla] });
+      expect((await f.atender({ plantilla: PLANTILLA })).conclusion).toBe('pending');
+    });
+    test.each([
+      ['no tiene la plantilla', undefined], ['su plantilla es otra', PLANTILLA.replace('pull_request:', 'pull_request_target:')],
+      ['su plantilla no se puede renderizar', `${PLANTILLA}# __NOMBRE__\n`],
+    ])('si la puerta %s, no la aprueba nadie', async (_, plantilla) => {
+      const f = con({ ...conPlantilla, archivos: [fijarPlantilla], revisiones: [aprueba] });
+      await f.atender({ plantilla });
+      expect(f.llamadas).not.toContain('factory/aprobacion success');
+      expect(f.aprobacion()).toBe('failure');
+      // Si lo evalúa el despachador de main y la plantilla cambió, que se entienda por qué: lo aprueba el del commit nuevo.
+      expect(f.ultimo('factory/aprobacion')!.resumen).toContain('ni es la plantilla de esta versión de la factory');
+    });
+    test.each([
+      ['cambia algo más', { rama: { [FACTORY]: `${ymlRepo(NUEVO, 'pull_request')}# x\n` } }],
+      ['toca otro archivo', { archivos: [fijarPlantilla, { ruta: 'src/a.ts', adiciones: 1, eliminaciones: 0 }], total: 2 }],
+      ['es otro commit', { rama: { [FACTORY]: ymlRepo('e'.repeat(40), 'pull_request') } }],
+      ['cambia el repositorio de la factory', { rama: { [FACTORY]: ymlRepo(NUEVO, 'pull_request').replace('x/y', 'z/y') } }],
+      ['la abrió una persona', { prs: [unPr({ rama: DESPACHADOR, autor: 'eva' })] }],
+    ] as [string, Partial<Estado>][])('si %s, no la aprueba nadie', async (_, p) => {
+      const f = con({ ...conPlantilla, archivos: [fijarPlantilla], ...p, revisiones: [aprueba] });
+      await f.atender({ plantilla: PLANTILLA });
+      expect(f.llamadas).not.toContain('factory/aprobacion success');
+    });
+  });
 });
 
 test.each(['', 'ana', 'factory-app'])('con el login de la aplicación %j no aprueba y lo retira', async appLogin => {

@@ -1,11 +1,12 @@
-// Abre en cada proyecto un PR que fija su factory.yml a otro commit de la factory.
+// Abre en cada proyecto un PR que deja su factory.yml como el de su plantilla en otro commit de la factory: el commit y, si cambió, lo demás,
+// como sus eventos. La puerta solo admite eso o cambiar el commit.
 // Lo lanza actualizar-despachador.yml con FACTORY_ADMIN_TOKEN en GH_TOKEN, para la rama y el commit: la aplicación no tiene Workflows.
 // El PR lo abre la aplicación, con su token en GH_TOKEN_APP: quien tiene el de administración no podría aprobar un PR suyo.
 // Uso: tsx scripts/cli/actualizar-despachador.ts --sha <commit de main de la factory>
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { Octokit } from '@octokit/rest';
-import { type Proyecto, actualizarShaDespachador, validarSha } from '../lib/proyecto.js';
+import { type Proyecto, plantillaFactoryYml, rutaFactoryYmlPlantilla, validarSha } from '../lib/proyecto.js';
 import { ejecutar } from './entorno-io.js';
 
 const RUTA = '.github/workflows/factory.yml';
@@ -31,6 +32,17 @@ ejecutar(async () => {
   const registro: Proyecto[] = JSON.parse(readFileSync('proyectos.json', 'utf8'));
   const corto = sha.slice(0, 7);
   const rama = `factory/despachador-${corto}`;
+  // La plantilla del commit que se fija, no la del checkout: puede ser otro commit de main.
+  const plantillas = new Map<string, string>();
+  async function plantillaDe(p: Proyecto): Promise<string> {
+    const ruta = rutaFactoryYmlPlantilla(p.plantilla);
+    if (!plantillas.has(ruta)) {
+      const { data } = await gh.rest.repos.getContent({ owner: propietario, repo: repoFactory, path: ruta, ref: sha });
+      if (Array.isArray(data) || data.type !== 'file') throw new Error(`${ruta} no es un archivo en ${corto}`);
+      plantillas.set(ruta, Buffer.from(data.content, 'base64').toString('utf8'));
+    }
+    return plantillas.get(ruta)!;
+  }
 
   for (const p of registro) {
     const [owner, repo] = p.repo.split('/');
@@ -38,9 +50,9 @@ ejecutar(async () => {
     const { data: archivo } = await gh.rest.repos.getContent({ ...base, path: RUTA, ref: 'main' });
     if (Array.isArray(archivo) || archivo.type !== 'file') throw new Error(`${p.repo}: ${RUTA} no es un archivo`);
     const actual = Buffer.from(archivo.content, 'base64').toString('utf8');
-    const nuevo = actualizarShaDespachador(actual, sha);
+    const nuevo = plantillaFactoryYml(await plantillaDe(p), actual, sha);
     if (nuevo === actual) {
-      console.log(`- ${p.repo}: ya usa ${corto}`);
+      console.log(`- ${p.repo}: ya usa la plantilla de ${corto}`);
       continue;
     }
 
@@ -65,7 +77,7 @@ ejecutar(async () => {
     const { data: pr } = await aplicacion.rest.pulls.create({
       ...base, head: rama, base: 'main',
       title: `Fijar el despachador de la factory en ${corto}`,
-      body: `Cambia el commit de \`${repositorio}\` que usa \`${RUTA}\` a [\`${corto}\`](https://github.com/${repositorio}/commit/${sha}).\n\n`
+      body: `Deja \`${RUTA}\` como el de la plantilla de \`${repositorio}\` en [\`${corto}\`](https://github.com/${repositorio}/commit/${sha}).\n\n`
         + 'Toca `.github/`, así que es de riesgo alto: lo aprueba una persona.',
     });
     console.log(`- ${p.repo}: PR #${pr.number}`);

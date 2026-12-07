@@ -492,6 +492,21 @@ describe('puerta', { timeout: 90_000 }, () => {
     expect(puerta({ delegada: 'true', estado })).toMatchObject({ success: false, aprobacion: { status: 'in_progress' } });
   });
 
+  // La plantilla es la de la propia factory, la de este checkout: así le llegan al proyecto, por ejemplo, los eventos nuevos.
+  test('también el que deja factory.yml como la plantilla de la factory en el commit nuevo', () => {
+    const ruta = '.github/workflows/factory.yml';
+    const NUEVO = `0a1b2c3${'d'.repeat(33)}`;
+    const plantilla = readFileSync('plantillas/web-estatica/.github/workflows/factory.yml', 'utf8');
+    const renderizada = (sha: string) => plantilla.replaceAll('__PROPIETARIO__', 'x').replaceAll('__REPO_FACTORY__', 'y').replaceAll('__SHA_FACTORY__', sha);
+    const estado = {
+      pr: { ...pr, rama: 'factory/despachador-0a1b2c3', archivos: [{ filename: ruta, additions: 3, deletions: 3 }] },
+      archivos: { ...archivos, [ruta]: renderizada(OTRO).replace('  pull_request:\n', '  pull_request_target:\n') }, archivosRama: { [ruta]: renderizada(NUEVO) },
+    };
+    expect(puerta({ estado: { ...estado, revisiones: [aprueba] } })).toMatchObject({ codigo: 0, success: true });
+    expect(puerta({ estado: { ...estado, archivosRama: { [ruta]: renderizada(NUEVO).replace('x/y/', 'z/y/') }, revisiones: [aprueba] } }))
+      .toMatchObject({ codigo: 0, success: false, aprobacion: { conclusion: 'failure' } });
+  });
+
   test.each([
     ['de un fork', { repo: 'x/b' }], ['de otra rama', { rama: 'arreglo' }], ['de otro commit', { sha: OTRO }],
   ])('un PR %s no es asunto suyo', (_, cambio) =>

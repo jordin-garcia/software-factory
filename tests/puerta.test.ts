@@ -5,7 +5,7 @@ import { comentarioTransicion } from '../scripts/lib/estados.js';
 import type { CheckRun, EstadoCommit, PrAbierto, Revision } from '../scripts/lib/github.js';
 import { CHECKS_OBLIGATORIOS, ID_APP_GITHUB_ACTIONS } from '../scripts/lib/proyecto.js';
 import {
-  type EntradaPuerta, type RevisionHumana, comentariosDeVuelta, diffCompleto, elegirPr, esActualizacion, estadosDeChecks, evaluarPuerta, fechasDeVuelta, hayAprobacion, hayPeticionNueva, ramaAtendida,
+  type EntradaPuerta, type RevisionHumana, comentariosDeVuelta, diffCompleto, elegirPr, esActualizacion, esPlantillaDespachador, estadosDeChecks, evaluarPuerta, fechasDeVuelta, hayAprobacion, hayPeticionNueva, ramaAtendida,
   resumenClasificador, revisionesHumanas, sinLasDeOtraBase, soloTocaFactoryYml, soloVistas, tituloAprobacion, tituloPrevio, veredictoDe, vueltasPosibles,
 } from '../scripts/lib/puerta.js';
 
@@ -628,6 +628,26 @@ describe('esActualizacion', () => {
     ['main no se entiende', 'x', yml(B), rama], ['el nuevo no se entiende', yml(A), 'x', rama], ['la rama es otra', yml(A), yml(B), 'factory/despachador-0a1b2c4'],
     ['la rama no lo es', yml(A), yml(B), 'factory/tarea-7'],
   ])('si %s, no', (_, main, nuevo, r) => expect(esActualizacion(main, nuevo, r)).toBe(false));
+});
+
+describe('esPlantillaDespachador', () => {
+  const PLANTILLA = 'on:\n  pull_request:\njobs:\n  d:\n    uses: __PROPIETARIO__/__REPO_FACTORY__/.github/workflows/despachador.yml@__SHA_FACTORY__\n    with:\n      version_factory: __SHA_FACTORY__\n';
+  const yml = (sha: string, evento = 'pull_request_target', repo = 'x/y') =>
+    `on:\n  ${evento}:\njobs:\n  d:\n    uses: ${repo}/.github/workflows/despachador.yml@${sha}\n    with:\n      version_factory: ${sha}\n`;
+  const A = 'a'.repeat(40);
+  const B = `0a1b2c3${'d'.repeat(33)}`;
+  const rama = 'factory/despachador-0a1b2c3';
+  test('es la plantilla con el commit de la rama, aunque cambie más que el commit', () =>
+    expect(esPlantillaDespachador(yml(A), yml(B, 'pull_request'), rama, PLANTILLA)).toBe(true));
+  test('también si main ya era la plantilla', () => expect(esPlantillaDespachador(yml(A, 'pull_request'), yml(B, 'pull_request'), rama, PLANTILLA)).toBe(true));
+  test.each([
+    ['no hay plantilla', yml(A), yml(B, 'pull_request'), rama, null], ['es la de main con el commit cambiado, no la plantilla', yml(A), yml(B), rama, PLANTILLA],
+    ['cambia algo más', yml(A), `${yml(B, 'pull_request')}# x\n`, rama, PLANTILLA], ['no es el commit de la rama', yml(A), yml('e'.repeat(40), 'pull_request'), rama, PLANTILLA],
+    ['cambia el repositorio de la factory', yml(A), yml(B, 'pull_request', 'z/y'), rama, PLANTILLA], ['falta en main', null, yml(B, 'pull_request'), rama, PLANTILLA],
+    ['se borra', yml(A), null, rama, PLANTILLA], ['main no se entiende', 'x', yml(B, 'pull_request'), rama, PLANTILLA],
+    ['la rama es otra', yml(A), yml(B, 'pull_request'), 'factory/despachador-0a1b2c4', PLANTILLA], ['la rama no lo es', yml(A), yml(B, 'pull_request'), 'factory/tarea-7', PLANTILLA],
+    ['la plantilla no se puede renderizar', yml(A), yml(B, 'pull_request'), rama, `${PLANTILLA}# __NOMBRE__\n`],
+  ])('si %s, no', (_, main, nuevo, r, plantilla) => expect(esPlantillaDespachador(main, nuevo, r, plantilla)).toBe(false));
 });
 
 describe('hayAprobacion', () => {

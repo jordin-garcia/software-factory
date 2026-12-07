@@ -1,4 +1,6 @@
-export { renderizarPlantilla } from './plantilla.js';
+import { renderizarPlantilla } from './plantilla.js';
+
+export { renderizarPlantilla };
 
 export interface Proyecto { nombre: string; repo: string; descripcion: string; plantilla: 'web-estatica'; creado: string }
 
@@ -66,6 +68,30 @@ export function actualizarShaDespachador(contenido: string, sha: string): string
     throw new Error('factory.yml no tiene exactamente un uses del despachador y un version_factory fijados por SHA');
   }
   return contenido.replace(USES_DESPACHADOR, `$1${sha}`).replace(VERSION_FACTORY, `$1${sha}`);
+}
+
+/** Dónde está, dentro de la factory, el factory.yml de una plantilla. */
+export const rutaFactoryYmlPlantilla = (plantilla: Proyecto['plantilla']): string => `plantillas/${plantilla}/.github/workflows/factory.yml`;
+
+/**
+ * El `owner/repo` de la factory en el uses del despachador. Solo los caracteres de un nombre de GitHub: con `\S+` pasarían un repositorio
+ * incompleto o unas comillas, que el render dejaría desparejadas.
+ */
+const REPO_DESPACHADOR = /uses:\s*([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)\/\.github\/workflows\/despachador\.yml@[0-9a-f]{40}/g;
+
+/**
+ * El factory.yml de la plantilla con la factory en ese commit: lo que escribe actualizar-despachador y lo único, además de cambiar el
+ * commit, que admite la puerta en un PR del despachador. El repositorio de la factory es el que ya usa el factory.yml de main.
+ */
+export function plantillaFactoryYml(plantilla: string, main: string, sha: string): string {
+  validarSha(sha);
+  const usos = [...main.matchAll(REPO_DESPACHADOR)];
+  if (usos.length !== 1) throw new Error('El factory.yml de main no tiene exactamente un uses del despachador fijado por SHA');
+  const [, propietario, repo] = usos[0];
+  const r = renderizarPlantilla(plantilla, { PROPIETARIO: propietario, REPO_FACTORY: repo, SHA_FACTORY: sha });
+  // Que tenga un único uses y un único version_factory, y los dos en ese commit.
+  if (actualizarShaDespachador(r, sha) !== r) throw new Error('La plantilla no fija el despachador en el commit que se pide');
+  return r;
 }
 
 /** Primer issue de un proyecto: la plantilla de especificación vacía. */

@@ -7,7 +7,7 @@ import type { ClienteGitHub, Issue } from '../lib/github.js';
 import { CHECKS_OBLIGATORIOS, ID_APP_GITHUB_ACTIONS } from '../lib/proyecto.js';
 import {
   CAMBIOS, CHECK_APROBACION, CHECK_CLASIFICADOR, type Conclusion, type DecisionPuerta, ESPERANDO, type EntradaPuerta, type RamaAtendida,
-  RUTA_FACTORY, type TextoCheck, comentariosDeVuelta, diffCompleto, elegirPr, esActualizacion, estadosDeChecks, evaluarPuerta, fechasDeVuelta, hayAprobacion, hayPeticionNueva,
+  RUTA_FACTORY, type TextoCheck, comentariosDeVuelta, diffCompleto, elegirPr, esActualizacion, esPlantillaDespachador, estadosDeChecks, evaluarPuerta, fechasDeVuelta, hayAprobacion, hayPeticionNueva,
   resumenClasificador, revisionesHumanas, sinLasDeOtraBase, soloTocaFactoryYml, soloVistas, tituloAprobacion, tituloPrevio, veredictoDe, vueltasPosibles,
 } from '../lib/puerta.js';
 import { leerTarea } from '../lib/tareas.js';
@@ -30,6 +30,8 @@ export interface EntradaAtender {
   sha: string; repo: string; appLogin: string; appId: number; delegada: boolean;
   /** La cabeza anterior de la rama, si el evento es una subida. */
   anterior?: string;
+  /** El factory.yml de la plantilla de esta misma versión de la factory, sin renderizar. Sin él, un PR del despachador solo puede cambiar el commit. */
+  plantilla?: string | null;
   /** Para no esperar de verdad en los tests. */
   esperar?: (ms: number) => Promise<void>;
 }
@@ -220,9 +222,11 @@ async function evaluar(gh: ClienteGitHub, p: EntradaAtender, de: {
   const puestas = de.tarea ? await gh.vecesPuesta(de.tarea.issue, CAMBIOS) : [];
   const estados = await gh.leerEstados(p.sha);
   const contenido = { config: await gh.leerArchivo('.factory/config.json', MAIN), lista: await gh.leerArchivo('.factory/aprobadoras.txt', MAIN) };
-  // De la rama solo se lee esto, y solo para compararlo con lo de main.
-  const actualiza = de.rama.tipo !== 'despachador'
-    || esActualizacion(await gh.leerArchivo(RUTA_FACTORY, MAIN), await gh.leerArchivo(RUTA_FACTORY, p.sha), de.nombreRama);
+  // De la rama solo se lee esto, y solo para compararlo con lo de main y con la plantilla.
+  const actualiza = de.rama.tipo !== 'despachador' || await (async () => {
+    const [enMain, enRama] = [await gh.leerArchivo(RUTA_FACTORY, MAIN), await gh.leerArchivo(RUTA_FACTORY, p.sha)];
+    return esActualizacion(enMain, enRama, de.nombreRama) || esPlantillaDespachador(enMain, enRama, de.nombreRama, p.plantilla ?? null);
+  })();
   const archivos = await gh.leerArchivosPr(de.pr);
   // Las revisiones, al final: son lo que puede cambiar en cualquier momento.
   const cambiosBase = await gh.leerCambiosBase(de.pr);
@@ -241,7 +245,8 @@ async function evaluar(gh: ClienteGitHub, p: EntradaAtender, de: {
   if (!lista) return impedir('.factory/aprobadoras.txt falta en main, está vacío o no se entiende.');
   if (!diffCompleto(archivos, de.total)) return impedir('No se puede saber el diff entero.');
   if (!actualiza || (de.rama.tipo === 'despachador' && !soloTocaFactoryYml(archivos))) {
-    return impedir('Este PR no se limita a cambiar el commit del despachador.');
+    // Si la plantilla cambió, el despachador de main no la reconoce: lo aprueba el del commit nuevo, que corre en los eventos del PR.
+    return impedir('Este PR no se limita a cambiar el commit del despachador ni es la plantilla de esta versión de la factory.');
   }
 
   const clasificacion = clasificarDiff(archivos, config);

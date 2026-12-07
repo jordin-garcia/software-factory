@@ -86,7 +86,7 @@ const FUSION = { action: 'closed', pull_request: { ...PR, number: 7, merged: tru
 const RUN = { head_branch: 'factory/tarea-7', head_sha: 'abc', event: 'pull_request', head_repository: { full_name: 'a/b' } };
 /** Un evento de cada clase a los que responde la puerta. */
 const DATOS_PUERTA: Record<string, Record<string, unknown>> = {
-  pull_request_target: { action: 'synchronize', pull_request: PR }, pull_request_review: { action: 'submitted', pull_request: PR },
+  pull_request: { action: 'synchronize', pull_request: PR }, pull_request_review: { action: 'submitted', pull_request: PR },
   workflow_run: { action: 'completed', workflow_run: RUN }, status: { context: 'factory/revisor', sha: 'abc' },
 };
 
@@ -105,7 +105,7 @@ describe('trabajos del despachador', () => {
       ]));
 
   // Publicar factory/revisor dispara el evento status, y comentar o fusionar, otros. Solo llegan a la puerta, y no a todos responde.
-  test.each([...Object.keys(DATOS_PUERTA), 'check_run', 'check_suite', 'push', 'pull_request'])('el evento %s no lanza nada que no sea la puerta', evento => {
+  test.each([...Object.keys(DATOS_PUERTA), 'check_run', 'check_suite', 'push', 'pull_request_target'])('el evento %s no lanza nada que no sea la puerta', evento => {
     const datos = DATOS_PUERTA[evento];
     for (const [nombre, t] of trabajos) {
       const needs = Object.fromEntries(necesita(t).map(n => [n, 'skipped'] as [string, Resultado]));
@@ -121,7 +121,7 @@ describe('trabajos del despachador', () => {
   test('el cierre de un PR fusionado solo lanza post-merge', () => {
     for (const [nombre, t] of trabajos) {
       const needs = Object.fromEntries(necesita(t).map(n => [n, 'skipped'] as [string, Resultado]));
-      expect([nombre, corre(t.if, { evento: 'pull_request_target', datos: FUSION, needs })]).toEqual([nombre, nombre === POST_MERGE]);
+      expect([nombre, corre(t.if, { evento: 'pull_request', datos: FUSION, needs })]).toEqual([nombre, nombre === POST_MERGE]);
     }
   });
   test('y sin los datos que espera la puerta, no lanzan nada', () => {
@@ -581,7 +581,7 @@ describe('puerta', () => {
 
   test('no espera a ningún trabajo: ni a la guardia ni a un agente', () => expect(necesita(t)).toEqual([]));
 
-  describe.each(['pull_request_target', 'pull_request_review'])('%s', evento => {
+  describe.each(['pull_request', 'pull_request_review'])('%s', evento => {
     test.each(['factory/tarea-7', 'factory/despachador-0a1b2c3'])('responde a la rama %s', ref => expect(con(evento, deRama(ref))).toBe(true));
     test.each(['main', 'arreglo', 'x/factory/tarea-7', 'factory/claude-code-2.1.332', 'factory/tarea', ''])('no responde a la rama %j', ref => expect(con(evento, deRama(ref))).toBe(false));
     test.each(['x/b', ''])('no responde a un PR del repositorio %j', full_name =>
@@ -591,12 +591,15 @@ describe('puerta', () => {
 
   // Lo que pasa al cerrarse es de la Tarea 17.
   test.each([['opened', true], ['reopened', true], ['synchronize', true], ['closed', false]])('un PR %s: %s', (action, esperado) =>
-    expect(con('pull_request_target', { action })).toBe(esperado));
+    expect(con('pull_request', { action })).toBe(esperado));
   test('un PR editado, solo si cambió de base', () => {
-    expect(con('pull_request_target', { action: 'edited', changes: { base: { ref: { from: 'otra' } } } })).toBe(true);
-    expect(con('pull_request_target', { action: 'edited', changes: { title: { from: 'x' } } })).toBe(false);
+    expect(con('pull_request', { action: 'edited', changes: { base: { ref: { from: 'otra' } } } })).toBe(true);
+    expect(con('pull_request', { action: 'edited', changes: { title: { from: 'x' } } })).toBe(false);
   });
   test.each(['submitted', 'dismissed'])('una revisión %s: sí', action => expect(con('pull_request_review', { action })).toBe(true));
+  // GitHub lo bloquea por defecto en los repositorios públicos: un factory.yml que aún lo escuche no tiene que lanzar la puerta dos veces.
+  test.each(['opened', 'synchronize', 'edited'])('pull_request_target %s ya no la lanza', action =>
+    expect(con('pull_request_target', { action, pull_request: PR, changes: { base: { ref: { from: 'otra' } } } })).toBe(false));
 
   describe('workflow_run', () => {
     const run = (cambio: object) => con('workflow_run', { workflow_run: { ...RUN, ...cambio } });
@@ -619,7 +622,7 @@ describe('puerta', () => {
     expect(Object.keys((parse(readFileSync('plantillas/web-estatica/.github/workflows/factory.yml', 'utf8')) as { on: object }).on)
       .filter(e => e.startsWith('check_'))).toEqual([]));
 
-  // pull_request_target con un checkout de la rama ejecutaría, con secretos, lo que escribió otro.
+  // Un checkout de la rama ejecutaría, con secretos, lo que escribió otro: un agente o, en el PR de un fork, cualquiera.
   test('no clona, instala ni ejecuta nada del PR: solo la factory, en el commit fijado', () => {
     const clones = t.steps.filter(s => s.uses?.startsWith('actions/checkout@'));
     expect(clones.map(s => s.with)).toEqual([{
@@ -690,7 +693,7 @@ describe('puerta', () => {
 
 describe('post-merge', () => {
   const t = despachador.jobs[POST_MERGE];
-  const con = (cambio: Record<string, unknown> = {}, pr: Record<string, unknown> = {}, evento = 'pull_request_target') =>
+  const con = (cambio: Record<string, unknown> = {}, pr: Record<string, unknown> = {}, evento = 'pull_request') =>
     corre(t.if, { evento, datos: { ...FUSION, ...cambio, pull_request: { ...FUSION.pull_request, ...pr } } });
 
   test('responde al cierre de un PR de tarea fusionado en main', () => expect(con()).toBe(true));
@@ -706,7 +709,7 @@ describe('post-merge', () => {
   test.each(['x/b', ''])('no responde a un PR del repositorio %j', full_name =>
     expect(con({}, { head: { ...PR.head, repo: { full_name } } })).toBe(false));
   test('ni al de un fork que ya no existe', () => expect(con({}, { head: { ...PR.head, repo: null } })).toBe(false));
-  test.each(['pull_request_review', 'pull_request', 'issues', 'workflow_run', 'status', 'push'])('con el evento %s, no', evento =>
+  test.each(['pull_request_review', 'pull_request_target', 'issues', 'workflow_run', 'status', 'push'])('con el evento %s, no', evento =>
     expect(con({}, {}, evento)).toBe(false));
   test('ninguna etiqueta la lanza', () => {
     for (const etiqueta of ESTADOS) expect(corre(t.if, { etiqueta, accion: 'ejecutar' })).toBe(false);
@@ -765,8 +768,8 @@ describe('post-merge', () => {
   test('no tiene nada más', () => expect(Object.keys(t).toSorted()).toEqual(['concurrency', 'if', 'outputs', 'runs-on', 'steps', 'timeout-minutes']));
 
   test('el factory.yml de la plantilla escucha el cierre de los PR', () =>
-    expect((parse(readFileSync('plantillas/web-estatica/.github/workflows/factory.yml', 'utf8')) as { on: { pull_request_target: { types: string[] } } })
-      .on.pull_request_target.types).toContain('closed'));
+    expect((parse(readFileSync('plantillas/web-estatica/.github/workflows/factory.yml', 'utf8')) as { on: { pull_request: { types: string[] } } })
+      .on.pull_request.types).toContain('closed'));
 });
 
 describe('reconciliar', () => {
@@ -775,7 +778,7 @@ describe('reconciliar', () => {
 
   test('solo corre a la hora programada', () => {
     expect(evento('schedule')).toBe(true);
-    for (const e of ['issues', 'pull_request_target', 'pull_request_review', 'workflow_run', 'status', 'push', 'workflow_dispatch']) expect(evento(e)).toBe(false);
+    for (const e of ['issues', 'pull_request', 'pull_request_target', 'pull_request_review', 'workflow_run', 'status', 'push', 'workflow_dispatch']) expect(evento(e)).toBe(false);
   });
   test('no espera a ningún trabajo', () => expect(necesita(t)).toEqual([]));
   test('ninguna etiqueta la lanza', () => {

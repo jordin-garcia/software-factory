@@ -8,7 +8,9 @@ import {
   actualizarShaDespachador,
   agregarAlRegistro,
   cuerpoIssueInicial,
+  plantillaFactoryYml,
   proteccionRama,
+  rutaFactoryYmlPlantilla,
   validarDescripcion,
   validarNombreProyecto,
   validarSha,
@@ -114,6 +116,38 @@ describe('actualizarShaDespachador', () => {
       .replaceAll('__SHA_FACTORY__', SHA_A);
     expect(actualizarShaDespachador(plantilla, SHA_B)).toContain(`despachador.yml@${SHA_B}`);
   });
+});
+
+describe('plantillaFactoryYml', () => {
+  const PLANTILLA = [
+    'on:', '  pull_request:', 'jobs:', '  despachar:', '    uses: __PROPIETARIO__/__REPO_FACTORY__/.github/workflows/despachador.yml@__SHA_FACTORY__',
+    '    with:', '      version_factory: __SHA_FACTORY__', '',
+  ].join('\n');
+  const main = (repo = 'ana/software-factory', sha = SHA_A) =>
+    `on:\n  pull_request_target:\njobs:\n  despachar:\n    uses: ${repo}/.github/workflows/despachador.yml@${sha}\n    with:\n      version_factory: ${sha}\n`;
+
+  test('es la plantilla con el repositorio de la factory que usa main y el commit nuevo', () =>
+    expect(plantillaFactoryYml(PLANTILLA, main(), SHA_B)).toBe(
+      `on:\n  pull_request:\njobs:\n  despachar:\n    uses: ana/software-factory/.github/workflows/despachador.yml@${SHA_B}\n    with:\n      version_factory: ${SHA_B}\n`));
+  test('el repositorio sale de main, no de la plantilla', () =>
+    expect(plantillaFactoryYml(PLANTILLA, main('eva/fabrica'), SHA_B)).toContain(`uses: eva/fabrica/.github/workflows/despachador.yml@${SHA_B}`));
+  test('la plantilla de verdad se puede renderizar así, y la sigue entendiendo actualizarShaDespachador', () => {
+    const r = plantillaFactoryYml(readFileSync(rutaFactoryYmlPlantilla('web-estatica'), 'utf8'), main(), SHA_B);
+    expect(actualizarShaDespachador(r, SHA_B)).toBe(r);
+    expect(r).not.toContain('__');
+  });
+  test.each([
+    ['main no usa el despachador', 'jobs: {}\n'], ['main lo usa dos veces', main() + main()], ['main no lo fija por SHA', main().replace(`@${SHA_A}`, '@main')],
+    ['main lo usa con el repositorio incompleto', main('ana')],
+    // Con comillas, el render dejaría un YAML roto que aun así fija el despachador una vez.
+    ['main lo usa entre comillas', main('"ana/software-factory').replace(`@${SHA_A}`, `@${SHA_A}"`)], ['main lo usa con comilla simple', main("'ana/software-factory")],
+  ])('falla si %s', (_, m) => expect(() => plantillaFactoryYml(PLANTILLA, m, SHA_B)).toThrow());
+  test('falla si la plantilla lleva otro marcador', () => expect(() => plantillaFactoryYml(`${PLANTILLA}# __NOMBRE__\n`, main(), SHA_B)).toThrow(/NOMBRE/));
+  test('falla si la plantilla no fija el despachador una sola vez', () => {
+    expect(() => plantillaFactoryYml('jobs: {}\n', main(), SHA_B)).toThrow(/despachador/);
+    expect(() => plantillaFactoryYml(PLANTILLA.replace('version_factory: __SHA_FACTORY__', `version_factory: ${SHA_A}`), main(), SHA_B)).toThrow();
+  });
+  test('falla con un SHA que no es de 40 caracteres hexadecimales', () => expect(() => plantillaFactoryYml(PLANTILLA, main(), 'main')).toThrow(/SHA/));
 });
 
 describe('validarSha', () => {

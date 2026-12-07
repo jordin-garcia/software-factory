@@ -545,11 +545,12 @@ jobs:
           overwrite: true
 
   # Decide si un PR se puede fusionar. Sin agente ni cupo, y sin clonar ni ejecutar nada del PR: lo lee todo por la API, y la
-  # configuración, de main. No mira FACTORY_ACTIVA ni el horario: una aprobación vale igual con la factory apagada.
+  # configuración, de main. Los eventos de PR llegan por pull_request, no por pull_request_target, que GitHub bloquea por defecto en los
+  # repositorios públicos. Con un fork no corre: el PR no es de este repositorio, y además no tendría secretos. No mira FACTORY_ACTIVA ni el horario: una aprobación vale igual con la factory apagada.
   # Solo se llega aquí por un evento que no es de un issue, y publicar un check no dispara ninguno de ellos.
   puerta:
     if: >-
-      (((github.event_name == 'pull_request_target' && github.event.action != 'closed' &&
+      (((github.event_name == 'pull_request' && github.event.action != 'closed' &&
       (github.event.action != 'edited' || github.event.changes.base)) || github.event_name == 'pull_request_review') &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       (startsWith(github.event.pull_request.head.ref, 'factory/tarea-') || startsWith(github.event.pull_request.head.ref, 'factory/despachador-'))) ||
@@ -612,7 +613,7 @@ jobs:
   # producto. El evento de cierre no lo atiende la puerta. No se fía de quién fusionó: el script vuelve a leer el PR por la API.
   post-merge:
     if: >-
-      github.event_name == 'pull_request_target' && github.event.action == 'closed' && github.event.pull_request.merged == true &&
+      github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true &&
       github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository &&
       startsWith(github.event.pull_request.head.ref, 'factory/tarea-')
     runs-on: ubuntu-24.04

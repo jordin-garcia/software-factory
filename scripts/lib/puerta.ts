@@ -4,7 +4,7 @@ import type { ArchivoCambiado, clasificarDiff } from './clasificador.js';
 import { marcadoresTransicion } from './estados.js';
 import type { CheckRun, EstadoCommit, PrAbierto, Revision } from './github.js';
 import { hacerVisible, propiosEnOrden } from './plan.js';
-import { actualizarShaDespachador, fuenteDeCheck } from './proyecto.js';
+import { actualizarShaDespachador, fuenteDeCheck, plantillaFactoryYml } from './proyecto.js';
 import { recortar } from './publicacion.js';
 import { bloqueLiteral } from './tareas.js';
 import type { Comentario, Riesgo } from './tipos.js';
@@ -256,12 +256,32 @@ export function soloTocaFactoryYml(archivos: ArchivoCambiado[]): boolean {
   return a !== undefined && resto.length === 0 && a.ruta === RUTA_FACTORY && a.rutaAnterior === undefined;
 }
 
-/** Si el factory.yml de la rama es el de main con el commit del nombre de la rama: lo que hace actualizar-despachador.ts, y nada más. */
-export function esActualizacion(main: string | null, nuevo: string | null, rama: string): boolean {
+/** El commit al que fija el factory.yml de la rama, si es el del nombre de la rama. */
+function shaDeLaRama(nuevo: string | null, rama: string): string | null {
   const sha = /version_factory: *([0-9a-f]{40})/.exec(nuevo ?? '')?.[1];
-  if (main === null || sha === undefined || rama !== `factory/despachador-${sha.slice(0, 7)}`) return false;
+  return sha !== undefined && rama === `factory/despachador-${sha.slice(0, 7)}` ? sha : null;
+}
+
+/** Si el factory.yml de la rama es el de main con el commit del nombre de la rama: lo que hacía actualizar-despachador.ts, y nada más. */
+export function esActualizacion(main: string | null, nuevo: string | null, rama: string): boolean {
+  const sha = shaDeLaRama(nuevo, rama);
+  if (main === null || sha === null) return false;
   try {
     return actualizarShaDespachador(main, sha) === nuevo;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Si el factory.yml de la rama es la plantilla con el commit del nombre de la rama: lo que hace actualizar-despachador.ts. La plantilla es la
+ * de la factory que evalúa, así que solo la admite el despachador del commit nuevo (o uno con la misma plantilla).
+ */
+export function esPlantillaDespachador(main: string | null, nuevo: string | null, rama: string, plantilla: string | null): boolean {
+  const sha = shaDeLaRama(nuevo, rama);
+  if (main === null || plantilla === null || sha === null) return false;
+  try {
+    return plantillaFactoryYml(plantilla, main, sha) === nuevo;
   } catch {
     return false;
   }

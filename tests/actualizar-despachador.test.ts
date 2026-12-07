@@ -6,22 +6,25 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { parse } from 'yaml';
-import { actualizarShaDespachador } from '../scripts/lib/proyecto.js';
-import { esActualizacion, ramaAtendida } from '../scripts/lib/puerta.js';
+import { actualizarShaDespachador, plantillaFactoryYml } from '../scripts/lib/proyecto.js';
+import { esActualizacion, esPlantillaDespachador, ramaAtendida } from '../scripts/lib/puerta.js';
 
 const VIEJO = 'a'.repeat(40);
 const NUEVO = 'b'.repeat(40);
 const factoryYml = (sha: string) => `jobs:\n  despachar:\n    uses: x/y/.github/workflows/despachador.yml@${sha}\n    with:\n      version_factory: ${sha}\n`;
+/** La plantilla en el commit que se fija: no es la de main de la factory, y escucha otro evento. */
+const PLANTILLA = 'on:\n  pull_request:\njobs:\n  despachar:\n    uses: __PROPIETARIO__/__REPO_FACTORY__/.github/workflows/despachador.yml@__SHA_FACTORY__\n    with:\n      version_factory: __SHA_FACTORY__\n';
+const NUEVA = plantillaFactoryYml(PLANTILLA, factoryYml(VIEJO), NUEVO);
 
 let dir = '';
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'despachador-')); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-interface Peticion { peticion: string; token: string; cuerpo: Record<string, unknown> | null }
+interface Peticion { peticion: string; consulta: string; token: string; cuerpo: Record<string, unknown> | null }
 
-function lanzar(p: { contenido?: string; abiertos?: unknown[]; comparacion?: string; entorno?: Record<string, string | undefined> } = {}) {
+function lanzar(p: { contenido?: string; plantilla?: string; abiertos?: unknown[]; comparacion?: string; entorno?: Record<string, string | undefined> } = {}) {
   const estado = join(dir, 'estado.json');
-  writeFileSync(estado, JSON.stringify({ contenido: p.contenido ?? factoryYml(VIEJO), abiertos: p.abiertos, comparacion: p.comparacion }));
+  writeFileSync(estado, JSON.stringify({ contenido: p.contenido ?? factoryYml(VIEJO), plantilla: p.plantilla ?? PLANTILLA, abiertos: p.abiertos, comparacion: p.comparacion }));
   const r = spawnSync(process.execPath, [
     '--import', 'tsx', '--import', pathToFileURL('tests/fixtures/github-despachador.mjs').href, 'scripts/cli/actualizar-despachador.ts', '--sha', NUEVO,
   ], { encoding: 'utf8', timeout: 60_000, env: { ...process.env, FALSO_ESTADO: estado, GH_TOKEN: 'ADMIN', GH_TOKEN_APP: 'APLICACION', GITHUB_REPOSITORY: 'a/software-factory', ...p.entorno } });
@@ -45,9 +48,36 @@ describe('actualizar-despachador', { timeout: 90_000 }, () => {
     expect(pr).toMatchObject({ head: `factory/despachador-${NUEVO.slice(0, 7)}`, base: 'main' });
     expect(ramaAtendida(pr.head as string)).toEqual({ tipo: 'despachador' });
     const contenido = Buffer.from(escrituras.find(x => x.peticion.startsWith('PUT'))!.cuerpo!.content as string, 'base64').toString('utf8');
-    expect(contenido).toBe(actualizarShaDespachador(factoryYml(VIEJO), NUEVO));
-    expect(esActualizacion(factoryYml(VIEJO), contenido, pr.head as string)).toBe(true);
+    expect(contenido).toBe(NUEVA);
+    expect(contenido).toContain('pull_request:');
+    // La aprueba la puerta del commit nuevo, que tiene esa plantilla. La de main, con solo el commit cambiado, ya no lo es.
+    expect(esPlantillaDespachador(factoryYml(VIEJO), contenido, pr.head as string, PLANTILLA)).toBe(true);
+    expect(esActualizacion(factoryYml(VIEJO), contenido, pr.head as string)).toBe(false);
   });
+
+  test('lee la plantilla del commit que fija, en la factory, con el token de administración', () => {
+    const lecturas = lanzar().peticiones.filter(x => x.peticion.startsWith('GET /repos/a/software-factory/contents/'));
+    expect(lecturas.map(x => [x.peticion, x.consulta, x.token])).toEqual([
+      ['GET /repos/a/software-factory/contents/plantillas/web-estatica/.github/workflows/factory.yml', `?ref=${NUEVO}`, 'token ADMIN'],
+    ]);
+  });
+
+  test('si la plantilla de ese commit no se puede renderizar, no toca nada', () => {
+    const r = lanzar({ plantilla: `${PLANTILLA}# __NOMBRE__\n` });
+    expect(r).toMatchObject({ codigo: 1, escrituras: [] });
+  });
+
+  test('si main ya es la plantilla de ese commit, no abre nada', () => {
+    const r = lanzar({ contenido: NUEVA });
+    expect(r).toMatchObject({ codigo: 0, escrituras: [] });
+    expect(r.salida).toContain('ya usa');
+  });
+
+  // Antes solo cambiaba el commit: un proyecto con el commit nuevo y los eventos viejos se queda sin ellos.
+  test('si ya usa ese commit pero no la plantilla, abre el PR', () =>
+    expect(lanzar({ contenido: factoryYml(NUEVO) }).escrituras.map(x => x.peticion.replace('/repos/jordin-garcia/proyecto-prueba', ''))).toEqual([
+      'POST /git/refs', 'PUT /contents/.github/workflows/factory.yml', 'POST /pulls',
+    ]));
 
   // El factory.yml de la plantilla es el que tienen los proyectos.
   test('la puerta admite también la actualización del de la plantilla', () => {
@@ -64,7 +94,6 @@ describe('actualizar-despachador', { timeout: 90_000 }, () => {
     expect(r.salida).toContain('GH_TOKEN_APP');
   });
 
-  test('si el proyecto ya usa ese commit, no abre nada', () => expect(lanzar({ contenido: factoryYml(NUEVO) })).toMatchObject({ codigo: 0, escrituras: [] }));
   test('si ya tiene el PR, no abre otro', () => {
     const r = lanzar({ abiertos: [{ number: 5 }] });
     expect(r).toMatchObject({ codigo: 0, escrituras: [] });
