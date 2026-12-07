@@ -127,7 +127,8 @@ describe('crear-tareas', { timeout: 90_000 }, () => {
     expect(r).toMatchObject({ codigo: 1, etiquetas: ['factory:bloqueada'] });
     expect(r.resumen).toMatchObject({ rol: 'crear-tareas', resultado: 'fallo', estadoResultante: 'factory:bloqueada' });
     expect(r.comentarios.at(-1)).toContain('https://github.com/a/b/actions/runs/1/attempts/2');
-    expect(r.comentarios.at(-1)).toContain('vuelve a poner la etiqueta `factory:plan-aprobado`');
+    expect(r.comentarios.at(-1)).toContain('deja `factory:plan-aprobado` como su única etiqueta de estado');
+    expect(r.comentarios.at(-1)).not.toContain('vuelve a poner');
     expect(Object.values(r.issues).flatMap(i => i.etiquetas)).not.toContain('factory:implementar');
   });
 

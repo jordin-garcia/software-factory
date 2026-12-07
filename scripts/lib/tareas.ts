@@ -204,20 +204,20 @@ export function planificarTareas(plan: Plan, especificacion: number, issues: Iss
   const sinVerificar = previstas.flatMap(t => t.sinVerificar);
   if (sinVerificar.length > 0) {
     const motivo = `hay tareas fusionadas que se cerraron sin verificar: ${nombrar(sinVerificar)}. `
-      + 'Si están bien, ponles `factory:hecha`, y vuelve a poner la etiqueta `factory:plan-aprobado`';
+      + 'Si están bien, deja `factory:hecha` como su única etiqueta de estado. Después, deja `factory:plan-aprobado` como su única etiqueta de estado';
     return { accion: 'bloquear', motivo };
   }
 
   const ajenas = suyas.filter(i => i.abierto && !previstas.some(t => t.iguales.includes(i)));
   if (ajenas.length > 0) {
     const motivo = `ya hay tareas abiertas de esta especificación que no son las de este plan o no tienen un único estado: ${nombrar(ajenas)}. `
-      + 'Ciérralas si no hacen falta, con su PR si lo tienen, y vuelve a poner la etiqueta `factory:plan-aprobado`';
+      + 'Ciérralas si no hacen falta, con su PR si lo tienen, y deja `factory:plan-aprobado` como su única etiqueta de estado';
     return { accion: 'bloquear', motivo };
   }
   const repetidas = previstas.find(t => t.candidatas.length > 1);
   if (repetidas) {
     const motivo = `hay más de una tarea para lo mismo: ${nombrar(repetidas.candidatas)}. `
-      + 'Cierra la que sobre, con su PR si lo tiene (si es una hecha, quítale además `factory:hecha`), y vuelve a poner la etiqueta `factory:plan-aprobado`';
+      + 'Cierra la que sobre, con su PR si lo tiene (si es una hecha, quítale además `factory:hecha`), y deja `factory:plan-aprobado` como su única etiqueta de estado';
     return { accion: 'bloquear', motivo };
   }
   return {

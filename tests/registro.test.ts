@@ -35,6 +35,9 @@ describe('agregarEntrada', () => {
   test('dos roles de la misma ejecución sí se guardan', () =>
     expect(agregarEntrada([r({})], r({ rol: 'puerta' }))).toHaveLength(2));
 
+  test('el mismo rol de la misma ejecución en dos issues sí se guarda: la matriz de reconciliar-puerta', () =>
+    expect(agregarEntrada([r({})], r({ issue: 4 }))).toHaveLength(2));
+
   test('queda ordenado por inicio', () =>
     expect(agregarEntrada([r({ inicio: '2026-01-02T00:00:00Z', urlEjecucion: 'x/2' })], r({})).map(e => e.inicio))
       .toEqual(['2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z']));

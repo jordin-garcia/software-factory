@@ -225,31 +225,46 @@ async function seguirCola(gh: ClienteGitHub, p: EntradaVerificar, especificacion
     if (leerEstado((await gh.leerIssue(p.issue)).etiquetas).estado === HECHA) break;
     await p.dormir(ENTRE_LECTURAS_MS);
   }
-  const r = await liberar(gh, especificacion, p.appLogin);
+  const s = await seguirColaDe(gh, especificacion, p.appLogin);
+  if (s.tipo === 'detenida' && s.estado !== HECHA) await avisarDetenida(gh, p.issue, especificacion, p.appLogin, s.estado);
+  return s.motivo;
+}
+
+/** Qué pasó con la cola. Escrito dice si se cambió algo: una persona pudo cambiar la especificación entre tanto. */
+export type Seguimiento =
+  | { tipo: 'liberada' | 'nada' | 'atascada' | 'completa'; escrito: boolean; motivo: string }
+  | { tipo: 'detenida'; escrito: boolean; estado: string; motivo: string };
+
+/**
+ * Libera la tarea que toca de una especificación en curso, o la bloquea si no se sabe cuál toca, o la completa y la cierra.
+ * La usan el verificador, tras dar una tarea por hecha, y la reconciliación. Se puede llamar varias veces.
+ */
+export async function seguirColaDe(gh: ClienteGitHub, especificacion: number, appLogin: string): Promise<Seguimiento> {
+  const r = await liberar(gh, especificacion, appLogin);
   switch (r.tipo) {
-    case 'liberada': return `le toca a #${r.numero}`;
-    case 'nada': return 'la tarea que toca ya está en marcha o espera a una persona';
+    case 'liberada': return { tipo: 'liberada', escrito: true, motivo: `le toca a #${r.numero}` };
+    case 'nada': return { tipo: 'nada', escrito: false, motivo: 'la tarea que toca ya está en marcha o espera a una persona' };
     case 'atascada': {
       const b = await intentarPasarA(gh, especificacion, {
         de: EN_CURSO, a: BLOQUEADA, motivo: `${r.motivo}. Cuando esté corregido, deja \`factory:plan-aprobado\` como única etiqueta de estado`,
       });
-      return `no se sabe qué tarea toca en #${especificacion}${b.escrito ? ': se bloquea' : ', pero cambió: no se bloquea'}`;
+      return { tipo: 'atascada', escrito: b.escrito, motivo: `no se sabe qué tarea toca en #${especificacion}${b.escrito ? ': se bloquea' : ', pero cambió: no se bloquea'}` };
     }
     case 'completa': {
-      const final = await pasarA(gh, especificacion, { de: EN_CURSO, a: HECHA, motivo: 'todas sus tareas están hechas y verificadas' });
-      if (final !== HECHA) return `#${especificacion} cambió: no se cierra`;
-      await gh.cerrarIssue(especificacion);
-      return `#${especificacion} completa`;
+      const c = await intentarPasarA(gh, especificacion, { de: EN_CURSO, a: HECHA, motivo: 'todas sus tareas están hechas y verificadas' });
+      if (c.estado !== HECHA) return { tipo: 'completa', escrito: false, motivo: `#${especificacion} cambió: no se cierra` };
+      // Si una persona la dio por hecha justo antes, también se cierra; si además la cerró, no se vuelve a cerrar.
+      if (c.abierto) await gh.cerrarIssue(especificacion);
+      return { tipo: 'completa', escrito: c.escrito || c.abierto, motivo: `#${especificacion} completa` };
     }
     case 'detenida':
       // Un intento anterior la pasó a hecha y no llegó a cerrarla.
-      if (r.estado === HECHA && await completaYAbierta(gh, especificacion, p.appLogin)) {
+      if (r.estado === HECHA && await completaYAbierta(gh, especificacion, appLogin)) {
         await gh.cerrarIssue(especificacion);
-        return `#${especificacion} completa`;
+        return { tipo: 'completa', escrito: true, motivo: `#${especificacion} completa` };
       }
-      if (r.estado === HECHA) return `#${especificacion} ya está hecha: no se libera nada`;
-      await avisarDetenida(gh, p.issue, especificacion, p.appLogin, r.estado);
-      return `#${especificacion} está en \`${r.estado}\`: no se libera nada`;
+      if (r.estado === HECHA) return { tipo: 'detenida', escrito: false, estado: r.estado, motivo: `#${especificacion} ya está hecha: no se libera nada` };
+      return { tipo: 'detenida', escrito: false, estado: r.estado, motivo: `#${especificacion} está en \`${r.estado}\`: no se libera nada` };
   }
 }
 

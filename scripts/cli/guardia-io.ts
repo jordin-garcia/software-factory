@@ -5,6 +5,7 @@ import {
   type EventoGuardia, type SalidasGuardia, consumeCupo, decidirGuardia, planificarBloqueo,
 } from '../lib/guardia.js';
 import { crearPermisoDe } from './permisos-io.js';
+import { pasarA } from './publicar-io.js';
 
 export interface ConfigGuardia { activa: boolean; horario: string; zona: string; ahora: Date; appLogin: string }
 
@@ -38,5 +39,8 @@ export async function atenderEvento(gh: ClienteGitHub, evento: EventoGuardia | n
       await gh.comentar(evento.issue, plan.comentario);
     }
   }
+  // Con la factory apagada o fuera de horario, en pausa: la reconciliación lo devuelve a este estado cuando pueda trabajar.
+  // Si entre tanto alguien lo cambió, pasarA no toca nada.
+  if (accion === 'esperar') await pasarA(gh, evento.issue, { de: evento.etiqueta, a: 'factory:en-pausa', motivo });
   return { salidas: { accion, issue: evento.issue, tipo }, motivo };
 }

@@ -137,7 +137,7 @@ describe('crearTareas', () => {
     expect(leerPlanAprobado(comentarios, APP)).toBeNull();
     expect(await correr(f)).toMatchObject({ estado: 'factory:bloqueada', resultado: 'bloqueada' });
     expect(f.repo.escrituras).toEqual(['#1 factory:bloqueada', '#1 comentario']);
-    expect(f.ultimo(E)).toContain('`factory:lista`');
+    expect(f.ultimo(E)).toContain('Para pedir otro, deja `factory:lista` como su única etiqueta de estado');
     expect(f.transicion(E)).toEqual({ de: 'factory:plan-aprobado', a: 'factory:bloqueada', origen: 'sistema' });
   });
 
@@ -204,7 +204,9 @@ describe('crearTareas', () => {
       const f = falso({ comentarios: conIndice.map(x => ({ ...x, cuerpo: x.cuerpo.replace('2. #9', '2. #99') })), tareas });
       expect(await correr(f)).toMatchObject({ estado: 'factory:bloqueada', resultado: 'bloqueada' });
       expect(f.repo.escrituras).toEqual(['#1 factory:bloqueada', '#1 comentario']);
-      expect(f.ultimo(E)).toMatch(/índice.*bórralo.*`factory:plan-aprobado`/is);
+      expect(f.ultimo(E)).toMatch(/índice.*bórralo/is);
+      expect(f.ultimo(E)).toContain('deja `factory:plan-aprobado` como su única etiqueta de estado');
+      expect(f.ultimo(E)).not.toMatch(/ponle|vuelve a poner/);
     });
 
     test('y si después se borra, se recupera sin duplicar tareas', async () => {
@@ -255,6 +257,10 @@ describe('crearTareas', () => {
         const f = falso({ comentarios, tareas: tareas.map(t => ({ ...t, ...hecha })) });
         expect(await correr(f)).toMatchObject({ estado: 'factory:bloqueada', resultado: 'bloqueada' });
         expect(f.ultimo(E)).toMatch(/hechas/);
+        expect(f.ultimo(E)).toContain('deja `factory:hecha` como su única etiqueta de estado y ciérrala');
+        expect(f.ultimo(E)).toContain('reábrela y deja `factory:pendiente` como su única etiqueta de estado; después, en esta especificación, deja `factory:plan-aprobado`');
+        expect(f.ultimo(E)).toContain('deja `factory:plan-aprobado` como su única etiqueta de estado');
+        expect(f.ultimo(E)).not.toMatch(/ponle|vuelve a poner/);
         expect(f.tareas()).toEqual([8, 9]);
         expect(f.enMarcha()).toEqual([]);
       }
@@ -370,6 +376,7 @@ describe('crearTareas', () => {
       const f = falso({ antes: { 'leerComentarios 2': error, 'leerIssue 6': () => { throw new Error('otro'); } } });
       await expect(correr(f)).rejects.toThrow('GitHub no responde');
       expect(f.etiquetas(E)).toEqual(['factory:bloqueada']);
+      expect(f.ultimo(E)).toContain('deja `factory:plan-aprobado` como su única etiqueta de estado');
     });
 
     test('si falla al liberar y tampoco se puede bloquear, el error que se ve es el primero', async () => {
@@ -417,6 +424,8 @@ describe('crearTareas', () => {
       const f = falso({ despues: { 'comentar 2': r => { r.comentarios.set(E, []); } } });
       expect(await correr(f)).toMatchObject({ estado: 'factory:bloqueada', resultado: 'bloqueada' });
       expect(f.enMarcha()).toEqual([]);
+      expect(f.ultimo(E)).toContain('deja `factory:plan-aprobado` como su única etiqueta de estado');
+      expect(f.ultimo(E)).not.toMatch(/ponle|vuelve a poner/);
     });
 
     test('si la bloquea justo después de pasar a en curso, no se libera nada', async () => {
@@ -621,15 +630,17 @@ describe('después de crear las tareas', () => {
   });
 
   // Con la factory apagada, crear-tareas corre y la tarea espera con su etiqueta: la reconciliación (Tarea 18) la reintenta.
-  test('con la factory apagada, la tarea liberada espera sin perder su estado', async () => {
+  // La reconciliación la reanuda al volver a encenderse: lo dice la transición.
+  test('con la factory apagada, la tarea liberada pasa a en pausa recordando de dónde venía', async () => {
     const f = falso();
     const apagada = { ...config, activa: false };
     expect((await atenderEvento(f.cliente, { issue: E, etiqueta: 'factory:plan-aprobado', actor: 'ana' }, apagada)).salidas.accion).toBe('ejecutar');
     await correr(f);
     f.repo.escrituras.length = 0;
     expect((await atenderEvento(f.cliente, evento(2, 'factory:implementar'), apagada)).salidas.accion).toBe('esperar');
-    expect(f.repo.escrituras).toEqual([]);
-    expect(f.etiquetas(2)).toEqual(['factory:implementar']);
+    expect(f.repo.escrituras).toEqual(['#2 factory:en-pausa', '#2 comentario']);
+    expect(f.etiquetas(2)).toEqual(['factory:en-pausa']);
+    expect(f.transicion(2)).toMatchObject({ de: 'factory:implementar', a: 'factory:en-pausa', origen: 'sistema' });
   });
 
   test('el implementador recibe su parte del plan tal cual', async () => {

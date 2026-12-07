@@ -25,6 +25,6 @@ ejecutar(async () => {
     base: { proyecto, issue, tipo: 'especificacion', rol: 'crear-tareas', urlEjecucion: url },
     ejecucion: null,
     alFallar: () => bloquearSiSigue(gh, issue, etiqueta,
-      `falló la creación de las tareas: ${url}. Para reintentarlo, vuelve a poner la etiqueta \`factory:plan-aprobado\``),
+      `falló la creación de las tareas: ${url}. Para reintentarlo, deja \`factory:plan-aprobado\` como su única etiqueta de estado`),
   }, async () => crearTareas(gh, { especificacion: issue, etiqueta, appLogin: requerida('FACTORY_APP_LOGIN') }));
 });

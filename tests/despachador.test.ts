@@ -41,8 +41,12 @@ const PUERTA = 'puerta';
 const DE_ISSUES = [...PARES.map(p => p.publicar), CREAR];
 /** Tras fusionar el PR de una tarea: verifica main y libera la siguiente. Determinista, sin agente. */
 const POST_MERGE = 'post-merge';
-/** Los que dejan un resumen. La puerta y post-merge, solo si hay algo que registrar. */
-const PUBLICACIONES = [...DE_ISSUES, PUERTA, POST_MERGE];
+/** La reconciliación de cada media hora (Tarea 18). Determinista, sin agente. */
+const RECONCILIAR = 'reconciliar';
+/** La puerta de cada PR abierto que encontró la reconciliación. Registra en el mismo trabajo: son varios a la vez. */
+const RECONCILIAR_PUERTA = 'reconciliar-puerta';
+/** Los que dejan un resumen. La puerta, post-merge y la reconciliación, solo si hay algo que registrar. */
+const PUBLICACIONES = [...DE_ISSUES, PUERTA, POST_MERGE, RECONCILIAR];
 const ESTADOS = [...ETIQUETAS.map(e => e.nombre), 'bug'];
 
 type Resultado = 'success' | 'failure' | 'cancelled' | 'skipped';
@@ -56,11 +60,13 @@ interface Contexto {
   registrar?: string | Record<string, string>;
   /** El resto del evento: el PR, el run o el estado. */
   datos?: Record<string, unknown>;
+  /** La salida `cabezas` de la reconciliación. */
+  cabezas?: string;
 }
 
 /** Evalúa un `if` de los flujos. Sin función de estado, GitHub añade success(): que no falle ni se salte nada de lo que necesita. */
 function corre(condicion: string | undefined, c: Contexto): boolean {
-  const needs = Object.fromEntries(Object.entries(c.needs ?? {}).map(([n, result]) => [n, { result, outputs: { accion: c.accion ?? '', externo: c.externo ?? '', registrar: typeof c.registrar === 'string' ? c.registrar : c.registrar?.[n] ?? '' } }]));
+  const needs = Object.fromEntries(Object.entries(c.needs ?? {}).map(([n, result]) => [n, { result, outputs: { accion: c.accion ?? '', externo: c.externo ?? '', registrar: typeof c.registrar === 'string' ? c.registrar : c.registrar?.[n] ?? '', cabezas: c.cabezas ?? '' } }]));
   const steps = Object.fromEntries(Object.entries(c.pasos ?? {}).map(([n, outputs]) => [n, { outputs }]));
   const github = { event_name: c.evento ?? 'issues', repository: 'a/b', event: { label: { name: c.etiqueta ?? '' }, ...c.datos } };
   // Como GitHub: lo que no existe vale null, y pedirle algo también.
@@ -94,16 +100,22 @@ describe('trabajos del despachador', () => {
     expect(Object.keys(despachador.jobs).toSorted()).toEqual(
       [
         'crear-tareas', 'guardia', 'implementar-agente', 'implementar-publicar', 'planificar-agente', 'planificar-publicar', 'post-merge', 'puerta',
-        'registrar',
+        'reconciliar', 'reconciliar-puerta', 'registrar',
         'revisar-agente', 'revisar-externo', 'revisar-publicar',
       ]));
 
   // Publicar factory/revisor dispara el evento status, y comentar o fusionar, otros. Solo llegan a la puerta, y no a todos responde.
-  test.each([...Object.keys(DATOS_PUERTA), 'schedule', 'check_run', 'check_suite', 'push', 'pull_request'])('el evento %s no lanza nada que no sea la puerta', evento => {
+  test.each([...Object.keys(DATOS_PUERTA), 'check_run', 'check_suite', 'push', 'pull_request'])('el evento %s no lanza nada que no sea la puerta', evento => {
     const datos = DATOS_PUERTA[evento];
     for (const [nombre, t] of trabajos) {
       const needs = Object.fromEntries(necesita(t).map(n => [n, 'skipped'] as [string, Resultado]));
       expect([nombre, corre(t.if, { evento, datos, needs })]).toEqual([nombre, nombre === PUERTA && datos !== undefined]);
+    }
+  });
+  test('la hora programada solo lanza la reconciliación', () => {
+    for (const [nombre, t] of trabajos) {
+      const needs = Object.fromEntries(necesita(t).map(n => [n, 'skipped'] as [string, Resultado]));
+      expect([nombre, corre(t.if, { evento: 'schedule', needs })]).toEqual([nombre, nombre === RECONCILIAR]);
     }
   });
   test('el cierre de un PR fusionado solo lanza post-merge', () => {
@@ -757,6 +769,153 @@ describe('post-merge', () => {
       .on.pull_request_target.types).toContain('closed'));
 });
 
+describe('reconciliar', () => {
+  const t = despachador.jobs[RECONCILIAR];
+  const evento = (e: string) => corre(t.if, { evento: e });
+
+  test('solo corre a la hora programada', () => {
+    expect(evento('schedule')).toBe(true);
+    for (const e of ['issues', 'pull_request_target', 'pull_request_review', 'workflow_run', 'status', 'push', 'workflow_dispatch']) expect(evento(e)).toBe(false);
+  });
+  test('no espera a ningún trabajo', () => expect(necesita(t)).toEqual([]));
+  test('ninguna etiqueta la lanza', () => {
+    for (const etiqueta of ESTADOS) expect(corre(t.if, { etiqueta, accion: 'ejecutar' })).toBe(false);
+  });
+
+  test('no clona, instala ni ejecuta nada del producto: solo la factory, en el commit fijado', () => {
+    expect(t.steps.filter(s => s.uses?.startsWith('actions/checkout@')).map(s => s.with)).toEqual([{
+      repository: 'jordin-garcia/software-factory', ref: '${{ inputs.version_factory }}', path: '.factory-src', 'persist-credentials': false,
+    }]);
+    expect(t.steps.flatMap(s => s.run ?? [])).toEqual(['npm ci', 'npx tsx scripts/cli/reconciliar.ts --resumen "$RUNNER_TEMP/resumen.json"']);
+    for (const s of t.steps.filter(x => x.run)) expect(s['working-directory']).toBe('.factory-src');
+    expect(t.steps.flatMap(s => s.uses?.split('@')[0] ?? [])).toEqual([
+      'actions/checkout', 'actions/setup-node', 'actions/create-github-app-token', 'actions/upload-artifact',
+    ]);
+  });
+
+  test('no recibe el token de Claude ni usa el de Actions', () =>
+    expect(texto(t)).not.toMatch(/CLAUDE_CODE|ejecutar-rol|preparar-agente|download-artifact|GITHUB_TOKEN|github\.token|secrets\.(?!FACTORY_APP_PRIVATE_KEY)/));
+
+  // Cambia etiquetas y comenta; lee PR, el CI de main y la configuración. No puede escribir código, publicar checks ni tocar un PR.
+  test('su token tiene solo lo suyo, y solo lo recibe el paso que reconcilia', () => {
+    const tokens = t.steps.filter(s => s.uses?.startsWith('actions/create-github-app-token@'));
+    expect(tokens.map(s => s.with)).toEqual([{
+      'client-id': '${{ inputs.app_client_id }}', 'private-key': '${{ secrets.FACTORY_APP_PRIVATE_KEY }}',
+      'permission-actions': 'read', 'permission-contents': 'read', 'permission-issues': 'write', 'permission-metadata': 'read',
+      'permission-pull-requests': 'read',
+    }]);
+    expect(tokens[0].id).toBe('token');
+    expect(t.env).toBeUndefined();
+    const pasos = t.steps.filter(s => s.env);
+    expect(pasos.map(s => s.env)).toEqual([{
+      GH_TOKEN: '${{ steps.token.outputs.token }}', FACTORY_APP_LOGIN: '${{ inputs.app_login }}', FACTORY_ACTIVA: '${{ inputs.activa }}',
+      FACTORY_HORARIO: '${{ inputs.horario }}', FACTORY_ZONA_HORARIA: '${{ inputs.zona_horaria }}',
+    }]);
+    expect(pasos[0].id).toBe('reconciliar');
+  });
+
+  // Puede verificar una tarea, que espera hasta 15 minutos.
+  test('le da tiempo a verificar', () => expect(t['timeout-minutes']).toBeGreaterThanOrEqual(25));
+
+  test('una por proyecto, sin cancelar a la que está en curso', () =>
+    expect(t.concurrency).toEqual({ group: 'factory-reconciliar-${{ github.repository }}', 'cancel-in-progress': false }));
+
+  test('sube el resumen si hay algo que registrar, también si falló', () => {
+    const paso = t.steps.at(-1)!;
+    expect(paso.with).toEqual({ name: 'resumen', path: '${{ runner.temp }}/resumen.json', 'retention-days': 1, overwrite: true });
+    expect(paso.if).toBe("always() && steps.reconciliar.outputs.registrar == 'true'");
+    expect(t.outputs).toEqual({ registrar: '${{ steps.reconciliar.outputs.registrar }}', cabezas: '${{ steps.reconciliar.outputs.cabezas }}' });
+  });
+
+  test('si falla, se ve que falló', () => {
+    expect(t['continue-on-error']).toBeUndefined();
+    for (const s of t.steps) expect(s['continue-on-error']).toBeUndefined();
+  });
+
+  test('no tiene nada más', () => expect(Object.keys(t).toSorted()).toEqual(['concurrency', 'if', 'outputs', 'runs-on', 'steps', 'timeout-minutes']));
+
+  test('el factory.yml de la plantilla escucha la hora programada', () =>
+    expect(Object.keys((parse(readFileSync('plantillas/web-estatica/.github/workflows/factory.yml', 'utf8')) as { on: object }).on)).toContain('schedule'));
+});
+
+describe('reconciliar-puerta', () => {
+  const t = despachador.jobs[RECONCILIAR_PUERTA] as Trabajo & { strategy?: { 'fail-fast': boolean; matrix: Record<string, string> } };
+  const puerta = despachador.jobs[PUERTA];
+  const con = (reconciliar: Resultado, cabezas: string, resto: Contexto = {}) =>
+    corre(t.if, { evento: 'schedule', needs: { [RECONCILIAR]: reconciliar }, cabezas, ...resto });
+
+  test('espera a la reconciliación', () => expect(necesita(t)).toEqual([RECONCILIAR]));
+  test('corre si hay alguna cabeza, también si la reconciliación falló con otro issue', () => {
+    expect(con('success', '["abc"]')).toBe(true);
+    expect(con('failure', '["abc"]')).toBe(true);
+  });
+  test('sin cabezas, o si se canceló, no', () => {
+    expect(con('success', '[]')).toBe(false);
+    expect(con('success', '')).toBe(false);
+    expect(con('skipped', '')).toBe(false);
+    expect(con('cancelled', '["abc"]', { cancelado: true })).toBe(false);
+  });
+  test('solo a la hora programada', () => expect(con('success', '["abc"]', { evento: 'issues' })).toBe(false));
+
+  test('una vuelta de la puerta por cabeza, y una que falla no para a las demás', () =>
+    expect(t.strategy).toEqual({ 'fail-fast': false, matrix: { sha: '${{ fromJSON(needs.reconciliar.outputs.cabezas) }}' } }));
+
+  // Dos a la vez sobre el mismo commit podrían publicar un success después de un pendiente: el mismo grupo que la de los eventos.
+  test('comparte el turno por commit con la puerta de los eventos', () => {
+    expect(t.concurrency).toEqual({ group: 'factory-puerta-${{ github.repository }}-${{ matrix.sha }}', 'cancel-in-progress': false });
+    expect(puerta.concurrency!.group.startsWith('factory-puerta-${{ github.repository }}-')).toBe(true);
+  });
+
+  test('no clona, instala ni ejecuta nada del PR: solo la factory, en el commit fijado', () => {
+    expect(t.steps.filter(s => s.uses?.startsWith('actions/checkout@')).map(s => s.with)).toEqual([{
+      repository: 'jordin-garcia/software-factory', ref: '${{ inputs.version_factory }}', path: '.factory-src', 'persist-credentials': false,
+    }]);
+    expect(t.steps.flatMap(s => s.run ?? [])).toEqual([
+      'npm ci', 'npx tsx scripts/cli/puerta.ts --sha "$SHA" --resumen "$RUNNER_TEMP/resumen.json"',
+      'npx tsx scripts/cli/registrar.ts --resumen "$RUNNER_TEMP/resumen.json"',
+    ]);
+    for (const s of t.steps.filter(x => x.run)) expect(s['working-directory']).toBe('.factory-src');
+    expect(t.steps.flatMap(s => s.uses?.split('@')[0] ?? [])).toEqual([
+      'actions/checkout', 'actions/setup-node', 'actions/create-github-app-token', 'actions/create-github-app-token',
+    ]);
+  });
+
+  test('no recibe el token de Claude ni usa el de Actions', () =>
+    expect(texto(t)).not.toMatch(/CLAUDE_CODE|ejecutar-rol|preparar-agente|artifact|GITHUB_TOKEN|github\.token|secrets\.(?!FACTORY_APP_PRIVATE_KEY)/));
+
+  // La puerta, con el token de la puerta; el registro, con uno que solo escribe contenido, y solo si hay algo que registrar.
+  test('cada paso recibe solo su token', () => {
+    const tokens = t.steps.filter(s => s.uses?.startsWith('actions/create-github-app-token@'));
+    const deLaPuerta = puerta.steps.find(s => s.uses?.startsWith('actions/create-github-app-token@'))!;
+    expect(tokens.map(s => [s.id, s.if, s.with])).toEqual([
+      ['token', undefined, deLaPuerta.with],
+      ['token-datos', "steps.puerta.outputs.registrar == 'true'", {
+        'client-id': '${{ inputs.app_client_id }}', 'private-key': '${{ secrets.FACTORY_APP_PRIVATE_KEY }}', 'permission-contents': 'write',
+      }],
+    ]);
+    expect(t.env).toBeUndefined();
+    const pasos = t.steps.filter(s => s.env);
+    expect(pasos.map(s => [s.id, s.if, s.env])).toEqual([
+      ['puerta', undefined, {
+        GH_TOKEN: '${{ steps.token.outputs.token }}', FACTORY_APP_LOGIN: '${{ inputs.app_login }}', FACTORY_APP_ID: '${{ inputs.app_id }}',
+        FACTORY_APROBACION_DELEGADA: '${{ inputs.aprobacion_delegada }}', SHA: '${{ matrix.sha }}',
+      }],
+      [undefined, "steps.puerta.outputs.registrar == 'true'", { GH_TOKEN: '${{ steps.token-datos.outputs.token }}' }],
+    ]);
+    // El token que escribe contenido se pide después de la puerta: ella no lo ve.
+    expect(t.steps.findIndex(s => s.id === 'token-datos')).toBeGreaterThan(t.steps.findIndex(s => s.id === 'puerta'));
+  });
+
+  test('tiene límite de tiempo, como la puerta', () => expect(t['timeout-minutes']).toBe(puerta['timeout-minutes']));
+
+  test('si falla, se ve que falló', () => {
+    expect(t['continue-on-error']).toBeUndefined();
+    for (const s of t.steps) expect(s['continue-on-error']).toBeUndefined();
+  });
+
+  test('no tiene nada más', () => expect(Object.keys(t).toSorted()).toEqual(['concurrency', 'if', 'needs', 'runs-on', 'steps', 'strategy', 'timeout-minutes']));
+});
+
 describe('quién publica', () => {
   test('son los que suben un resumen, y nadie más', () =>
     expect(trabajos.filter(([, t]) => t.steps.some(s => s.with?.name === 'resumen' && s.uses?.includes('upload-artifact'))).map(([n]) => n).toSorted())
@@ -785,6 +944,11 @@ describe('registrar', () => {
   test.each(['success', 'failure', 'cancelled'] as const)('de la puerta, acabe en %s, solo registra lo que ella dice', resultado => {
     expect(con({ [PUERTA]: resultado }, { registrar: { [PUERTA]: 'true' } })).toBe(true);
     for (const registrar of ['false', '']) expect(con({ [PUERTA]: resultado }, { registrar: { [PUERTA]: registrar } })).toBe(false);
+  });
+
+  test.each(['success', 'failure'] as const)('de la reconciliación, acabe en %s, solo registra lo que ella dice', resultado => {
+    expect(con({ [RECONCILIAR]: resultado }, { registrar: { [RECONCILIAR]: 'true' } })).toBe(true);
+    for (const registrar of ['false', '']) expect(con({ [RECONCILIAR]: resultado }, { registrar: { [RECONCILIAR]: registrar } })).toBe(false);
   });
 
   test.each(['success', 'failure'] as const)('de post-merge, acabe en %s, solo registra lo que él dice', resultado => {

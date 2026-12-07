@@ -654,6 +654,18 @@ describe('verificarFusion', () => {
       expect(f.abierto(E)).toBe(true);
     });
 
+    test.each([true, false])('si una persona la da por hecha justo antes de completarla (abierta: %s), queda cerrada sin cerrarla dos veces', async abierta => {
+      let lecturas = 0;
+      const f = falso({
+        tareas: [{ numero: T1, etiquetas: ['factory:hecha'], abierto: false }, { numero: T2, etiquetas: ['factory:esperando-aprobacion'] }],
+        antes: { 'leerIssue *': (r, n) => { if (n === E && ++lecturas === 2) Object.assign(r.issues.get(E)!, { etiquetas: ['factory:hecha'], abierto: abierta }); } },
+      });
+      expect((await verificarFusion(f.cliente, { ...datos, issue: T2, ...f.entorno })).motivo).toBe(`#${E} completa`);
+      expect(f.abierto(E)).toBe(false);
+      expect(f.repo.escrituras.filter(e => e === `#${E} cerrar`)).toHaveLength(abierta ? 1 : 0);
+      expect(f.transicion(E)).toBeNull();
+    });
+
     // La puerta pudo pedir cambios a la vez que se fusionaba: el implementador trabajaría sobre un PR ya fusionado.
     test('si antes de pasarla a fusionada pasa a cambios pedidos, la bloquea', async () => {
       const f = falso({ antes: { 'leerIssue 2': r => { r.issues.get(T1)!.etiquetas = ['factory:cambios-pedidos']; } } });

@@ -85,7 +85,7 @@ export async function liberarSiguiente(gh: ClienteGitHub, especificacion: number
 
 type Desenlace = { estado: string; resultado: Resultado; motivo: string };
 
-const VOLVER = 'vuelve a poner la etiqueta `factory:plan-aprobado`';
+const VOLVER = 'deja `factory:plan-aprobado` como su única etiqueta de estado';
 const REINTENTAR = `y ${VOLVER}`;
 
 /** Crea las que faltan. Devuelve el índice, o el estado de la especificación si una persona la cambió a mitad. */
@@ -131,7 +131,7 @@ export async function crearTareas(gh: ClienteGitHub, p: { especificacion: number
     const plan = leerPlanAprobado(comentarios, appLogin);
     if (!plan) {
       return bloquear(etiqueta, 'no hay ningún plan que se pueda aprobar: no llegó a proponerse, se rechazó, se editó o se borró. '
-        + `Para pedir otro, pon la etiqueta \`factory:lista\`${seguir}`);
+        + `Para pedir otro, deja \`factory:lista\` como su única etiqueta de estado${seguir}`);
     }
     const prevision = planificarTareas(plan, especificacion, await gh.listarIssues(), appLogin);
     if (prevision.accion === 'bloquear') return bloquear(etiqueta, prevision.motivo + seguir);
@@ -150,8 +150,9 @@ export async function crearTareas(gh: ClienteGitHub, p: { especificacion: number
     if (r.tipo === 'detenida') return cambioDeManos(r.estado);
     if (r.tipo === 'atascada') return await bloquear(EN_CURSO, `${r.motivo}. Cuando esté corregido, ${VOLVER}`);
     if (r.tipo === 'completa') {
-      return await bloquear(EN_CURSO, 'todas sus tareas están hechas: no queda nada por liberar. Si está terminada, ponle `factory:hecha` y ciérrala. '
-        + `Para repetir una, reábrela, ponle \`factory:pendiente\` ${REINTENTAR}`);
+      return await bloquear(EN_CURSO, 'todas sus tareas están hechas: no queda nada por liberar. Si está terminada, '
+        + 'deja `factory:hecha` como su única etiqueta de estado y ciérrala. Para repetir una tarea, reábrela y '
+        + `deja \`factory:pendiente\` como su única etiqueta de estado; después, en esta especificación, ${VOLVER}`);
     }
     const motivo = r.tipo === 'liberada' ? `tareas creadas; le toca a #${r.numero}` : 'la tarea que toca ya está en marcha o espera a una persona';
     return { estado: EN_CURSO, resultado: 'termino', motivo };

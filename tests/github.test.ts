@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import {
-  aArchivoCambiado, aCheckRun, aComentario, aComentarioEnCodigo, aEstadoCommit, aIssue, aPermiso, aPrAbierto, cambiosDeBase, crearCliente, etiquetasTras, vecesPuesta,
+  aArchivoCambiado, aCheckRun, aComentario, aComentarioEnCodigo, aEstadoCommit, aIssue, aPermiso, aPrAbierto, cambiosDeBase, crearCliente, ESTADOS_ACTIVOS, etiquetasTras, vecesPuesta,
 } from '../scripts/lib/github.js';
 
 describe('aPermiso', () => {
@@ -60,6 +60,11 @@ describe('aIssue', () => {
 
   test('reconoce un PR', () =>
     expect(aIssue({ ...base, state: 'open', pull_request: {} })).toMatchObject({ abierto: true, esPr: true }));
+
+  test('guarda cuándo cambió por última vez, si lo dice', () => {
+    expect(aIssue({ ...base, updated_at: '2026-01-02T00:00:00Z' }).actualizado).toBe('2026-01-02T00:00:00Z');
+    expect(aIssue(base)).not.toHaveProperty('actualizado');
+  });
 });
 
 describe('vecesPuesta', () => {
@@ -161,6 +166,46 @@ describe('crearCliente', () => {
     expect(peticiones[0]).toMatchObject({ ruta: '/repos/a/b/pulls', consulta: { state: 'open', per_page: '100' } });
     expect(peticiones[0].consulta).not.toHaveProperty('head');
   });
+
+  describe('leerPrFusionado', () => {
+    const pr = (number: number, merged_at: string | null) => ({ number, merged_at });
+    test('busca los cerrados de esa rama de este repositorio, todos', async () => {
+      const { cliente, peticiones } = con(() => []);
+      await cliente.leerPrFusionado('factory/tarea-7');
+      expect(peticiones[0]).toMatchObject({ ruta: '/repos/a/b/pulls', consulta: { state: 'closed', head: 'a:factory/tarea-7', per_page: '100' } });
+      expect(peticiones).toHaveLength(3);
+    });
+    test('el que se fusionó, con su fecha; los cerrados sin fusionar no cuentan', async () => {
+      const { cliente } = con(u => (pagina(u) === 1 ? [pr(4, null), pr(5, '2026-01-01T00:00:00Z')] : []));
+      expect(await cliente.leerPrFusionado('r')).toEqual({ numero: 5, fecha: '2026-01-01T00:00:00Z' });
+    });
+    test('de varios, el último en fusionarse', async () => {
+      const fechas = ['', '2026-01-02T00:00:00Z', '2026-01-03T00:00:00Z', '2026-01-01T00:00:00Z'];
+      const { cliente } = con(u => [pr(pagina(u), fechas[pagina(u)])]);
+      expect(await cliente.leerPrFusionado('r')).toEqual({ numero: 2, fecha: '2026-01-03T00:00:00Z' });
+    });
+    test('si no hay ninguno fusionado, null', async () => {
+      const { cliente } = con(() => [pr(4, null)]);
+      expect(await cliente.leerPrFusionado('r')).toBeNull();
+    });
+  });
+
+  describe('listarEjecucionesActivas', () => {
+    test('pide cada estado sin terminar de ese flujo, todas las páginas, y junta los ids sin repetir', async () => {
+      const { cliente, peticiones } = con(u => ({ total_count: 3, workflow_runs: pagina(u) === 1 ? [{ id: 5 }, { id: 6 }] : [{ id: 6 }] }));
+      expect((await cliente.listarEjecucionesActivas('factory.yml')).sort()).toEqual([5, 6]);
+      const estados = peticiones.filter(p => (p.consulta.page ?? '1') === '1').map(p => p.consulta.status);
+      expect(estados.sort()).toEqual([...ESTADOS_ACTIVOS].sort());
+      for (const p of peticiones) expect(p).toMatchObject({ metodo: 'GET', ruta: '/repos/a/b/actions/workflows/factory.yml/runs', consulta: { per_page: '100' } });
+      expect(peticiones.length).toBeGreaterThan(ESTADOS_ACTIVOS.length);
+    });
+    test('sin ninguna, vacío', async () => {
+      const { cliente } = con(() => ({ total_count: 0, workflow_runs: [] }));
+      expect(await cliente.listarEjecucionesActivas('factory.yml')).toEqual([]);
+    });
+  });
+  test('no falta ningún estado sin terminar', () =>
+    expect([...ESTADOS_ACTIVOS].sort()).toEqual(['in_progress', 'pending', 'queued', 'requested', 'waiting']));
 
   test('leerChecks los lee todos, también los sustituidos', async () => {
     const { cliente, peticiones } = con(u => ({ total_count: 3, check_runs: [{ id: pagina(u), name: 'tests', status: 'queued', conclusion: null }] }));

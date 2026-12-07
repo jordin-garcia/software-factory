@@ -25,7 +25,7 @@ export const ETIQUETAS: Etiqueta[] = [
   { nombre: 'factory:fusionada', color: '6f42c1', descripcion: 'PR fusionado: falta verificar la rama principal' },
   { nombre: HECHA, color: '2ea44f', descripcion: 'Terminada y verificada' },
   { nombre: BLOQUEADA, color: 'b60205', descripcion: 'Necesita a una persona' },
-  { nombre: EN_PAUSA, color: 'd4c5f9', descripcion: 'Cupo agotado: se reintenta más tarde' },
+  { nombre: EN_PAUSA, color: 'd4c5f9', descripcion: 'Sin cupo, apagada o fuera de horario: se reanuda sola' },
 ];
 
 const NOMBRES = new Set(ETIQUETAS.map(e => e.nombre));

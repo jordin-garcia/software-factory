@@ -320,7 +320,10 @@ describe('el veredicto vale para un commit', () => {
     expect(await publicarVeredicto(f.cliente, p)).toMatchObject({ estado: 'factory:bloqueada', resultado: 'bloqueada', datos: NADA });
     expect(f.e.etiquetas).toEqual(['factory:bloqueada']);
     expect(f.estadoDe()).not.toBe('success');
-    for (const e of ['`factory:fusionada`', 'ponle `factory:en-revision`', '`factory:implementar`']) expect(f.motivo()).toContain(e);
+    for (const e of ['`factory:fusionada`', 'reábrelo y deja `factory:en-revision` como única etiqueta de estado de la tarea', 'deja `factory:implementar`']) {
+      expect(f.motivo()).toContain(e);
+    }
+    expect(f.motivo()).not.toMatch(/ponle|pon `/);
   });
 
   test.each(['', 'abc', 'main', `${SHA}0`])('si no se sabe qué commit se revisó (%j), se bloquea', async sha => {

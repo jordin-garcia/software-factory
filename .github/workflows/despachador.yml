@@ -2,7 +2,7 @@ name: despachador
 
 # Flujo reutilizable al que llama el factory.yml de cada proyecto. Solo conecta: la lógica está en scripts/.
 # Cada rol se parte en un trabajo de agente, sin ningún token de escritura, y uno de publicación, determinista.
-# crear-tareas, la puerta y post-merge no llevan agente: son un único trabajo determinista cada uno.
+# crear-tareas, la puerta, post-merge y la reconciliación no llevan agente: son un único trabajo determinista cada uno.
 on:
   workflow_call:
     inputs:
@@ -661,17 +661,136 @@ jobs:
           retention-days: 1
           overwrite: true
 
+  # La reconciliación de cada media hora: reintenta lo que lleva 6 horas parado, reanuda lo que estaba en pausa, libera las tareas que
+  # tocan y vuelve a verificar los PR fusionados que nadie verificó. No gasta cupo por sí misma: lo gasta el rol que se relanza al cambiar
+  # la etiqueta, y solo arranca uno por vuelta. Sin agente, y sin clonar nada del producto.
+  reconciliar:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    # Puede verificar una tarea, que espera hasta 15 minutos.
+    timeout-minutes: 30
+    # Una a la vez por proyecto. La que llega espera: cancelar a la que está en curso podría dejarla entre dos escrituras.
+    concurrency:
+      group: factory-reconciliar-${{ github.repository }}
+      cancel-in-progress: false
+    outputs:
+      registrar: ${{ steps.reconciliar.outputs.registrar }}
+      cabezas: ${{ steps.reconciliar.outputs.cabezas }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: jordin-garcia/software-factory
+          ref: ${{ inputs.version_factory }}
+          path: .factory-src
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: .factory-src
+      - id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ inputs.app_client_id }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-actions: read
+          permission-contents: read
+          permission-issues: write
+          permission-metadata: read
+          permission-pull-requests: read
+      - id: reconciliar
+        name: Reconciliar
+        working-directory: .factory-src
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          FACTORY_APP_LOGIN: ${{ inputs.app_login }}
+          FACTORY_ACTIVA: ${{ inputs.activa }}
+          FACTORY_HORARIO: ${{ inputs.horario }}
+          FACTORY_ZONA_HORARIA: ${{ inputs.zona_horaria }}
+        run: npx tsx scripts/cli/reconciliar.ts --resumen "$RUNNER_TEMP/resumen.json"
+      - if: always() && steps.reconciliar.outputs.registrar == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: resumen
+          path: ${{ runner.temp }}/resumen.json
+          retention-days: 1
+          overwrite: true
+
+  # La puerta otra vez en cada PR abierto de la factory: un evento perdido no deja un PR sin evaluar. La misma puerta y el mismo turno
+  # por commit que la de los eventos. Son varias a la vez, y el artefacto `resumen` es de uno solo: cada una registra lo suyo aquí,
+  # con un token que solo escribe contenido y que la puerta no ve.
+  reconciliar-puerta:
+    needs: reconciliar
+    if: >-
+      !cancelled() && github.event_name == 'schedule' &&
+      needs.reconciliar.outputs.cabezas != '' && needs.reconciliar.outputs.cabezas != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        sha: ${{ fromJSON(needs.reconciliar.outputs.cabezas) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: factory-puerta-${{ github.repository }}-${{ matrix.sha }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: jordin-garcia/software-factory
+          ref: ${{ inputs.version_factory }}
+          path: .factory-src
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: .factory-src
+      - id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ inputs.app_client_id }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-checks: write
+          permission-contents: read
+          permission-issues: write
+          permission-metadata: read
+          permission-pull-requests: read
+          permission-statuses: read
+      - id: puerta
+        name: Evaluar la puerta
+        working-directory: .factory-src
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          FACTORY_APP_LOGIN: ${{ inputs.app_login }}
+          FACTORY_APP_ID: ${{ inputs.app_id }}
+          FACTORY_APROBACION_DELEGADA: ${{ inputs.aprobacion_delegada }}
+          SHA: ${{ matrix.sha }}
+        run: npx tsx scripts/cli/puerta.ts --sha "$SHA" --resumen "$RUNNER_TEMP/resumen.json"
+      - id: token-datos
+        if: steps.puerta.outputs.registrar == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ inputs.app_client_id }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - name: Registrar la ejecución
+        if: steps.puerta.outputs.registrar == 'true'
+        working-directory: .factory-src
+        env:
+          GH_TOKEN: ${{ steps.token-datos.outputs.token }}
+        run: npx tsx scripts/cli/registrar.ts --resumen "$RUNNER_TEMP/resumen.json"
+
   # Cada evento lanza un solo rol: el artefacto `resumen` es del único trabajo de publicación que corrió.
-  # La puerta y post-merge solo dejan uno cuando tienen algo que registrar.
+  # La puerta, post-merge y la reconciliación solo dejan uno cuando tienen algo que registrar.
   registrar:
-    needs: [planificar-publicar, crear-tareas, implementar-publicar, revisar-publicar, puerta, post-merge]
+    needs: [planificar-publicar, crear-tareas, implementar-publicar, revisar-publicar, puerta, post-merge, reconciliar]
     if: >-
       always() &&
       ((needs.planificar-publicar.result != 'skipped' && needs.planificar-publicar.result != 'cancelled') ||
       (needs.crear-tareas.result != 'skipped' && needs.crear-tareas.result != 'cancelled') ||
       (needs.implementar-publicar.result != 'skipped' && needs.implementar-publicar.result != 'cancelled') ||
       (needs.revisar-publicar.result != 'skipped' && needs.revisar-publicar.result != 'cancelled') ||
-      needs.puerta.outputs.registrar == 'true' || needs.post-merge.outputs.registrar == 'true')
+      needs.puerta.outputs.registrar == 'true' || needs.post-merge.outputs.registrar == 'true' || needs.reconciliar.outputs.registrar == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

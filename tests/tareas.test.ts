@@ -446,6 +446,19 @@ describe('planificarTareas', () => {
   test('dos tareas abiertas para lo mismo: bloquea y nombra las dos', () =>
     expect(numeros([primera, issue({ numero: 13 })])).toMatch(/#11, #13/));
 
+  // La especificación queda bloqueada: añadir una etiqueta le dejaría dos estados, y la guardia la volvería a bloquear.
+  test.each<[string, Issue[]]>([
+    ['una fusionada sin verificar', [issue({ abierto: false, etiquetas: ['factory:fusionada'] })]],
+    ['una tarea ajena', [segunda, issue({ etiquetas: [] })]],
+    ['dos para lo mismo', [primera, issue({ numero: 13 })]],
+  ])('con %s, pide dejar una única etiqueta de estado, no añadir otra', (_, issues) => {
+    const motivo = String(numeros(issues));
+    expect(motivo).not.toMatch(/ponle|ponles|vuelve a poner/);
+    expect(motivo).toContain('deja `factory:plan-aprobado` como su única etiqueta de estado');
+  });
+  test('con una fusionada sin verificar, pide dejarla hecha como su única etiqueta', () =>
+    expect(numeros([issue({ abierto: false, etiquetas: ['factory:fusionada'] })])).toContain('deja `factory:hecha` como su única etiqueta de estado'));
+
   test('el motivo no lleva texto del plan', () =>
     expect(numeros([issue({ titulo: 'INTRUSO', cuerpo: cuerpoTarea({ ...tarea, descripcion: 'INTRUSO' }, 7, 1, 2) })])).not.toContain('INTRUSO'));
 

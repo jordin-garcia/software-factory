@@ -17,9 +17,11 @@ export function rutaResumen(r: ResumenEjecucion): string {
   return `ejecuciones/${r.issue}/${id}-${r.rol}.json`;
 }
 
-const clave = (r: ResumenEjecucion) => `${r.urlEjecucion}\n${r.rol}`;
+// Con el issue: los trabajos de una matriz (reconciliar-puerta) comparten ejecución y rol, y cada uno es de un issue. Es lo que ya
+// separa sus archivos en rutaResumen.
+const clave = (r: ResumenEjecucion) => `${r.urlEjecucion}\n${r.issue}\n${r.rol}`;
 
-/** Añade sin duplicar (misma `urlEjecucion` y mismo `rol`) y ordena por `inicio`. No cambia el índice recibido. */
+/** Añade sin duplicar (misma `urlEjecucion`, mismo issue y mismo `rol`) y ordena por `inicio`. No cambia el índice recibido. */
 export function agregarEntrada(indice: ResumenEjecucion[], r: ResumenEjecucion): ResumenEjecucion[] {
   const ya = new Set(indice.map(clave));
   const nuevo = ya.has(clave(r)) ? [...indice] : [...indice, r];

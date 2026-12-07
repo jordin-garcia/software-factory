@@ -86,7 +86,7 @@ export async function publicarVeredicto(gh: ClienteGitHub, p: {
     const pr = await gh.buscarPr(rama);
     if (pr === null) {
       const motivo = `no hay ningún PR abierto de la rama \`${rama}\`. Si se fusionó, sustituye esta etiqueta por \`factory:fusionada\`. `
-        + 'Si se cerró, reábrelo y ponle `factory:en-revision`, o pon `factory:implementar` para que se abra otro';
+        + 'Si se cerró, reábrelo y deja `factory:en-revision` como única etiqueta de estado de la tarea, o deja `factory:implementar` para que se abra otro';
       return { tipo: 'bloquear', motivo };
     }
     const { sha, base } = await gh.leerPr(pr);

@@ -47,6 +47,10 @@ const puedeEscribir = (p: Permiso) => p === 'admin' || p === 'write';
 
 const estadosDe = (etiquetas: string[]) => [...new Set(etiquetas.filter(e => ESTADOS.has(e)))];
 
+/** Los motivos con que la guardia pausa: el rol no llegó a arrancar. La reconciliación no cuenta esas pausas. */
+export const MOTIVO_APAGADA = 'la factory está apagada';
+export const MOTIVO_FUERA_DE_HORARIO = 'la factory está fuera de horario';
+
 /** El motivo es siempre texto fijo o nombres de estados: nunca texto del issue. */
 export function decidirGuardia(e: EntradaGuardia): { accion: Accion; motivo: string } {
   if (!puedeEscribir(e.permisoActor)) {
@@ -63,10 +67,8 @@ export function decidirGuardia(e: EntradaGuardia): { accion: Accion; motivo: str
   if (estado !== e.etiquetaDisparadora) {
     return { accion: 'ignorar', motivo: 'el estado del issue ya no es el que disparó el evento' };
   }
-  if (e.consumeCupo && !e.activa) return { accion: 'esperar', motivo: 'la factory está apagada' };
-  if (e.consumeCupo && !dentroDeHorario(e.ahora, e.horario, e.zona)) {
-    return { accion: 'esperar', motivo: 'la factory está fuera de horario' };
-  }
+  if (e.consumeCupo && !e.activa) return { accion: 'esperar', motivo: MOTIVO_APAGADA };
+  if (e.consumeCupo && !dentroDeHorario(e.ahora, e.horario, e.zona)) return { accion: 'esperar', motivo: MOTIVO_FUERA_DE_HORARIO };
   return { accion: 'ejecutar', motivo: 'el evento puede ejecutar su rol' };
 }
 

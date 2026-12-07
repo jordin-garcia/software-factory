@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { atenderEvento } from '../scripts/cli/guardia-io.js';
-import { ETIQUETAS, leerUltimaTransicion } from '../scripts/lib/estados.js';
+import { ETIQUETAS, leerUltimaTransicion, marcadoresTransicion } from '../scripts/lib/estados.js';
 import type { ClienteGitHub } from '../scripts/lib/github.js';
 import type { Permiso } from '../scripts/lib/tipos.js';
 import {
@@ -356,10 +356,37 @@ describe('atenderEvento', () => {
     expect(f.llamadas).toEqual([]);
   });
 
-  test('apagada: un estado con agente espera sin tocar el issue', async () => {
+  // En pausa, con la transición: la reconciliación lo devuelve a su estado cuando la factory pueda trabajar.
+  test.each<[string, Partial<typeof config>, string]>([
+    ['apagada', { activa: false }, 'la factory está apagada'],
+    ['fuera de horario', { horario: '13-18' }, 'la factory está fuera de horario'],
+  ])('%s: un estado con agente espera en pausa', async (_, cambio, motivo) => {
+    const f = falso({ etiquetas: ['bug', 'factory:lista'] });
+    const r = await atenderEvento(f.cliente, evento, { ...config, ...cambio });
+    expect(r.salidas).toEqual({ accion: 'esperar', issue: 7, tipo: 'especificacion' });
+    expect(f.etiquetas()).toEqual(['bug', 'factory:en-pausa']);
+    expect(f.comentarios).toHaveLength(1);
+    expect(marcadoresTransicion(f.comentarios[0])).toEqual([{ de: 'factory:lista', a: 'factory:en-pausa', origen: 'sistema' }]);
+    expect(f.comentarios[0]).toContain(motivo);
+    expect(f.comentarios[0]).not.toMatch(/TITULO|CUERPO/);
+  });
+
+  test('apagada: si al ir a pausarlo ya no está en ese estado, no lo toca', async () => {
     const f = falso();
+    let lecturas = 0;
+    const leer = f.cliente.leerIssue;
+    f.cliente.leerIssue = async (n: number) => {
+      const i = await leer(n);
+      return ++lecturas === 2 ? { ...i, etiquetas: ['factory:bloqueada'] } : i;
+    };
     expect((await atenderEvento(f.cliente, evento, { ...config, activa: false })).salidas.accion).toBe('esperar');
-    expect(f.etiquetas()).toEqual(['factory:lista']);
+    expect(f.llamadas).not.toContain('cambiarEtiquetas');
+    expect(f.comentarios).toEqual([]);
+  });
+
+  test('apagada: un evento que ya no vale no pausa nada', async () => {
+    const f = falso({ etiquetas: ['factory:plan-propuesto'] });
+    expect((await atenderEvento(f.cliente, evento, { ...config, activa: false })).salidas.accion).toBe('ignorar');
     expect(f.comentarios).toEqual([]);
   });
 

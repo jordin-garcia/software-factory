@@ -2,7 +2,11 @@ import { Octokit } from '@octokit/rest';
 import type { ArchivoCambiado } from './clasificador.js';
 import type { Comentario, Permiso } from './tipos.js';
 
-export interface Issue { numero: number; nodoId: string; titulo: string; cuerpo: string; autor: string; etiquetas: string[]; abierto: boolean; esPr: boolean }
+export interface Issue {
+  numero: number; nodoId: string; titulo: string; cuerpo: string; autor: string; etiquetas: string[]; abierto: boolean; esPr: boolean;
+  /** Cuándo cambió por última vez, según GitHub: comentarios, etiquetas, cierre. */
+  actualizado?: string;
+}
 export interface Revision { id: number; autor: string; estado: string; sha: string; fecha: string }
 /** Un PR abierto. `repo` es el de su rama, como `dueño/nombre`: vacío si era de un fork que ya no existe. */
 export interface PrAbierto { numero: number; rama: string; repo: string; sha: string; base: string; autor: string }
@@ -14,6 +18,9 @@ export interface EstadoCommit { id: number; contexto: string; estado: string; au
 export interface EjecucionFlujo { id: number; ruta: string; evento: string; rama: string; repo: string; estado: string; conclusion: string | null }
 /** Un PR ya cerrado. `commit` es el que dejó en la base al fusionarse. */
 export interface Fusion { fusionado: boolean; commit: string | null; base: string; rama: string; repo: string; autor: string }
+
+/** Los estados de una ejecución que aún no ha terminado. */
+export const ESTADOS_ACTIVOS = ['requested', 'queued', 'pending', 'waiting', 'in_progress'] as const;
 
 /** Lo que los envoltorios necesitan de GitHub. Se sustituye por un objeto falso en los tests. */
 export interface ClienteGitHub {
@@ -37,8 +44,12 @@ export interface ClienteGitHub {
   listarPrAbiertos(): Promise<PrAbierto[]>;
   /** `archivos` es cuántos archivos cambia el PR. */
   leerPr(numero: number): Promise<{ abierto: boolean; sha: string; base: string; archivos: number }>;
+  /** El último PR fusionado desde una rama de este repositorio, y cuándo se fusionó, o null. */
+  leerPrFusionado(rama: string): Promise<{ numero: number; fecha: string } | null>;
   /** Si un PR se fusionó, con qué commit y desde dónde. No dice quién lo fusionó: con la fusión automática, GitHub lo hace en nombre de otro. */
   leerFusion(numero: number): Promise<Fusion>;
+  /** Las ejecuciones de un flujo del repositorio que aún no terminaron: en cola, esperando o en curso. */
+  listarEjecucionesActivas(flujo: string): Promise<number[]>;
   /** Todas las ejecuciones de flujos de un commit. */
   leerEjecuciones(sha: string): Promise<EjecucionFlujo[]>;
   /** Todos los checks de un commit, también los que otros sustituyeron. */
@@ -104,9 +115,9 @@ type EtiquetaApi = string | { name?: string | null };
 
 export function aIssue(d: {
   number: number; node_id: string; title: string; body?: string | null; user?: { login: string } | null;
-  state: string; labels: EtiquetaApi[]; pull_request?: unknown;
+  state: string; labels: EtiquetaApi[]; pull_request?: unknown; updated_at?: string;
 }): Issue {
-  return {
+  const issue: Issue = {
     numero: d.number,
     nodoId: d.node_id,
     titulo: d.title,
@@ -116,6 +127,8 @@ export function aIssue(d: {
     abierto: d.state === 'open',
     esPr: d.pull_request !== undefined,
   };
+  if (d.updated_at) issue.actualizado = d.updated_at;
+  return issue;
 }
 
 export function aComentario(c: { user?: { login: string } | null; body?: string | null; created_at: string }): Comentario {
@@ -239,6 +252,11 @@ export function crearCliente(token: string, repositorio: string): ClienteGitHub 
       const { data } = await gh.rest.pulls.get({ ...base, pull_number: numero });
       return { abierto: data.state === 'open', sha: data.head.sha, base: data.base.ref, archivos: data.changed_files };
     },
+    async leerPrFusionado(rama) {
+      const datos = await gh.paginate(gh.rest.pulls.list, { ...base, state: 'closed', head: `${owner}:${rama}`, per_page: 100 });
+      const fusionados = datos.filter(p => p.merged_at).map(p => ({ numero: p.number, fecha: p.merged_at as string }));
+      return fusionados.reduce<{ numero: number; fecha: string } | null>((ultimo, p) => (!ultimo || p.fecha > ultimo.fecha ? p : ultimo), null);
+    },
     async leerFusion(numero) {
       const { data } = await gh.rest.pulls.get({ ...base, pull_number: numero });
       return {
@@ -249,6 +267,15 @@ export function crearCliente(token: string, repositorio: string): ClienteGitHub 
     async leerEjecuciones(sha) {
       const datos = await gh.paginate(gh.rest.actions.listWorkflowRunsForRepo, { ...base, head_sha: sha, per_page: 100 });
       return datos.map(aEjecucionFlujo);
+    },
+    async listarEjecucionesActivas(flujo) {
+      // El filtro admite un solo estado: se pide cada uno de los que no han terminado. Sin filtro habría que leer todo el historial.
+      const ids = new Set<number>();
+      for (const status of ESTADOS_ACTIVOS) {
+        const datos = await gh.paginate(gh.rest.actions.listWorkflowRuns, { ...base, workflow_id: flujo, status, per_page: 100 });
+        for (const e of datos) ids.add(e.id);
+      }
+      return [...ids];
     },
     async listarPrAbiertos() {
       const datos = await gh.paginate(gh.rest.pulls.list, { ...base, state: 'open', per_page: 100 });
