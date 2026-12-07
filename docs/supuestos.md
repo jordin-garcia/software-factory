@@ -538,6 +538,55 @@ Es determinista: no lleva agente ni gasta cupo.
 - **Varias fusiones seguidas:** cada `post-merge` mide su commit, y el CI de un commit no dice nada del siguiente.
 - **Un aviso de la aplicación no se puede implementar:** el freno de `preparar-tarea` lo bloquea, también si una persona le pone una etiqueta de rol por error.
 
+## `pull_request` en lugar de `pull_request_target` (Tarea 18b, 2026-12-07)
+
+**Qué pasó.** Desde el 2026-12-02, GitHub bloquea por defecto `pull_request_target` en los repositorios públicos. En `proyecto-prueba`, cada uno de esos eventos acaba en `startup_failure` sin trabajos. Así se perdían la puerta en `opened`, `synchronize` y `edited`, y todo `post-merge`. Las opciones, lo que cubría cada evento y la comprobación de seguridad están en [pull-request-target.md](pull-request-target.md).
+
+**Decisión de la persona operadora (2026-12-07):** la opción (b), con la puerta ampliada. Sin política de Actions y sin ventana de `enforce_admins`.
+
+**Qué cambia:**
+
+- La plantilla escucha `pull_request` con los mismos tipos, y los `if` de `puerta` y `post-merge` lo esperan a él.
+- La puerta admite en un PR `factory/despachador-*` un `factory.yml` que sea **la plantilla de su propia versión de la factory**. Se renderiza con el `owner/repo` del `uses` de `main` y el commit del nombre de la rama, y tiene que coincidir byte a byte. Sigue admitiendo el `factory.yml` de `main` con solo el commit cambiado.
+- `actualizar-despachador` escribe esa plantilla, leída de la factory en el commit que fija y con el token de administración. Esto **cambia la decisión 1 de la Tarea 16**, que solo admitía el commit, y **quita el riesgo aceptado** de que los eventos nuevos no llegaran solos a los proyectos.
+  - Si un proyecto ya usa ese commit pero no tiene la plantilla, también abre el PR.
+  - Reescribe cualquier cambio a mano en el `factory.yml` del proyecto: se ve en el diff del PR, que revisa una persona.
+
+**Supuestos (sin verificar en vivo):**
+
+- Para un PR de una rama del mismo repositorio, `pull_request` recibe los secretos y el token con los permisos que declara el flujo. En un fork, no recibe ninguno. Así lo dicen las docs de GitHub, y el `ci` de `proyecto-prueba` corre con `pull_request`.
+- `closed` con `merged` llega por `pull_request`, desde la fusión de prueba del PR. Un PR de tarea abierto antes del cambio tiene que ponerse al día con `main` antes de fusionarse, porque la protección es `strict`, así que su fusión de prueba ya lleva el `factory.yml` nuevo. No se ha comprobado.
+- Un PR de Dependabot llama al despachador sin secretos. Puede acabar en un run fallido, pero no recibe nada.
+
+**Riesgos que se aceptan:**
+
+- **El `factory.yml` se lee de la fusión de prueba del PR**, no de `main`. Un PR que lo cambie corre su propia versión con los secretos. Eso no amplía lo que ya podía hacer cada cual:
+  - Un agente no publica `.github/**`.
+  - Quien tiene escritura ya tiene los secretos, porque son del repositorio y los recibe cualquier flujo de `push`.
+  - Un fork no recibe secretos.
+- **El despachador de `main` y el nuevo se contradicen en el PR del despachador si cambió la plantilla.**
+  - `pull_request` y `pull_request_review` corren el nuevo, que lo admite.
+  - `workflow_run`, `status` y `reconciliar-puerta` corren el de `main`, que no reconoce la plantilla nueva y publica `failure` («ni es la plantilla de esta versión de la factory»).
+  - Gana el último en publicar: si el de `main` corre después de aprobar, hay que volver a aprobar.
+  - Los dos comparten el grupo de concurrencia del commit. Una ejecución que espera puede cancelarse si llega otra, y entonces también hay que volver a aprobar.
+  - Falla cerrado. Que el de `main` no publicara nada en ese caso lo evitaría, pero dejaría la decisión solo en manos del commit nuevo. Queda para decidir.
+- **El commit nuevo se juzga a sí mismo.** La puerta no comprueba que el commit de la rama esté en `main` de la factory: solo lo comprueba `actualizar-despachador`. Abrir uno a mano exige que el PR lo abra la aplicación, y su clave es un secreto del repositorio que ya tiene quien tiene escritura.
+- **`pull_request` no corre si el PR tiene conflictos.** Uno con conflictos no se puede fusionar, y la subida que los resuelve lanza la puerta. Lo único que se pierde es tapar `ANTERIOR` en esa subida.
+- **Hoy solo hay una plantilla.** La puerta lee la de `web-estatica`. Si no la puede leer, lo dice en el registro y solo admite el cambio de commit.
+
+**Tests, mutaciones y revisión.** Una revisión con contexto limpio, en solo lectura, no encontró ninguna forma de aprobar lo que no se debe. Señaló cuatro cosas, ya resueltas:
+
+- unas comillas en el `uses` de `main` dejaban un YAML roto que se habría admitido: ahora el `owner/repo` solo admite los caracteres de un nombre;
+- el mensaje de rechazo no explicaba la contradicción entre despachadores;
+- un fallo al leer la plantilla pasaba en silencio;
+- faltaba documentación.
+
+Los demás hallazgos están en los riesgos y supuestos de arriba.
+
+3162 tests en Windows. Las mutaciones se hicieron sobre una copia, con un control sin mutar que pasa: de 19 sobre la regla nueva, `actualizar-despachador` y el envoltorio de la puerta, murieron 18. La que sobrevive quita `validarSha` de `plantillaFactoryYml`, y es equivalente: `actualizarShaDespachador` lo valida justo después. Los arreglos de la revisión no han tenido otra pasada.
+
+No quedan restos en GitHub. La copia local de las mutaciones se borra al acabar.
+
 ## Restos de los experimentos
 
 Estado tras la limpieza del 2026-11-26:

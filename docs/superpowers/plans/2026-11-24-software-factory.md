@@ -1067,6 +1067,46 @@ test('en pausa sin saber de dónde venía se bloquea', () =>
 - [ ] **Step 7:** Verificación manual: poner `FACTORY_ACTIVA` en `false`, etiquetar una tarea con `factory:implementar` y comprobar que no arranca; volver a `true`. Expected: en la siguiente reconciliación la tarea arranca.
 - [ ] **Step 8:** Commit `feat: reconciliación, pausa y reintento`.
 
+### Tarea 18b: Dejar `pull_request_target`
+
+Desde el 2026-12-02, GitHub bloquea por defecto `pull_request_target` en los repositorios públicos. En `proyecto-prueba`, cada uno de esos eventos acaba en `startup_failure`. Se pierden la puerta en `opened`, `synchronize` y `edited`, y `post-merge`. Las opciones y la decisión están en `docs/pull-request-target.md`.
+
+**Files:**
+- Modify: `plantillas/web-estatica/.github/workflows/factory.yml`, `.github/workflows/despachador.yml`, `scripts/lib/proyecto.ts`, `scripts/lib/puerta.ts`, `scripts/cli/puerta-io.ts`, `scripts/cli/puerta.ts`, `scripts/cli/actualizar-despachador.ts`
+- Test: `tests/despachador.test.ts`, `tests/plantilla.test.ts`, `tests/guardia.test.ts`, `tests/proyecto.test.ts`, `tests/puerta.test.ts`, `tests/atender-puerta.test.ts`, `tests/envoltorios.test.ts`, `tests/actualizar-despachador.test.ts`, `tests/fixtures/github-despachador.mjs`
+
+**Interfaces:**
+
+```ts
+export const rutaFactoryYmlPlantilla: (plantilla: Proyecto['plantilla']) => string;
+// La plantilla con el owner/repo del uses de main y el commit nuevo. Lanza si no se puede.
+export function plantillaFactoryYml(plantilla: string, main: string, sha: string): string;
+// Si el factory.yml de la rama es plantillaFactoryYml con el commit del nombre de la rama.
+export function esPlantillaDespachador(main: string | null, nuevo: string | null, rama: string, plantilla: string | null): boolean;
+```
+
+- [ ] **Step 1: Escribir los tests.**
+  - La plantilla escucha `pull_request` con los mismos tipos, y ya no `pull_request_target`.
+  - `puerta` y `post-merge` responden a `pull_request`, y ya no a `pull_request_target`.
+  - `plantillaFactoryYml` y `esPlantillaDespachador`: los casos buenos, y cada cosa que cambie de más.
+  - En la puerta, un PR `factory/despachador-*` con la plantilla nueva lo aprueba una persona, y sin la plantilla de la propia factory no lo aprueba nadie.
+  - `actualizar-despachador` lee la plantilla del commit que fija y la escribe, y abre el PR aunque el proyecto ya use ese commit, si no tiene la plantilla.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3: Implementarlo.**
+  - Cambiar el evento en la plantilla y en los dos `if` del despachador.
+  - La puerta lee la plantilla de su propia versión de la factory. Si no la puede leer, solo deja de admitirla.
+  - `actualizar-despachador` lee la plantilla de la factory en el commit que fija, con el token de administración.
+- [ ] **Step 4:** Run `npm test` y `npm run tipos`. Expected: PASS. Mutaciones sobre la regla nueva de la puerta, en una copia y con un control sin mutar.
+- [ ] **Step 5:** Commit `feat: pull_request en lugar de pull_request_target`.
+- [ ] **Step 6: Verificación manual en `proyecto-prueba`.** Pide permiso antes de lanzar el flujo.
+  - Lanzar `actualizar-despachador` con el commit de esta tarea. Expected: un PR que cambia el evento y el commit.
+  - La puerta de `main`, con el despachador anterior, lo deja en `failure` al acabar el CI.
+  - Al aprobarlo una persona, `pull_request_review` corre el despachador nuevo, que lo aprueba. Se fusiona sin ventana de `enforce_admins`.
+  - Si antes de fusionarlo vuelve a correr la puerta de `main` (un `reconciliar-puerta` o un CI relanzado), lo deja otra vez en `failure`: hay que volver a aprobarlo.
+  - Después, en un PR de tarea, `synchronize` lanza la puerta y el cierre lanza `post-merge`.
+
+Cambia también el Step 7 de la Tarea 7: el evento de PR es `pull_request`. Y el Expected del Step 5 de la Tarea 20: en el PR de un fork corren `ci` y `factory.yml` sin secretos, y ningún trabajo de la factory pasa de su `if`.
+
 ### Tarea 19: Métricas y criterio de aprobación delegada
 
 **Files:**

@@ -5,7 +5,7 @@ Desde el 2026-12-02, GitHub bloquea por defecto `pull_request_target` en los rep
 ## Qué se ve en `proyecto-prueba`
 
 - Todos los runs de `factory.yml` por `pull_request_target` terminan en `startup_failure`, sin trabajos. El primero es del 2026-12-07 a las 05:01 UTC (`47753253159`). Entre el 2026-12-02 a las 04:47 y esa hora no hubo eventos de PR, así que no se sabe cuándo empezó.
-- Siguen corriendo `pull_request` (el `ci`), `push`, `workflow_run` e `issues`. Después del 2026-12-02 no ha habido ningún `pull_request_review` ni ningún `status`, así que esos dos no se han visto funcionar. Las docs solo nombran `pull_request_target` como bloqueado.
+- Siguen corriendo `pull_request` (el `ci`), `push`, `workflow_run` e `issues`. `pull_request_review` también: la aprobación del PR #18 a las 17:40 UTC lanzó el run `47881554540`, que acabó en `success`. Después del 2026-12-02 no ha habido ningún `status`, así que ese no se ha visto funcionar. Las docs solo nombran `pull_request_target` como bloqueado.
 - La puerta sigue evaluando por `workflow_run`. En el PR #18 corrió al acabar el CI (`47756507685`) y dejó `factory/clasificador` en `success` y `factory/aprobacion` en pendiente.
 - `GET repos/jordin-garcia/proyecto-prueba/actions/policies` responde `200` con `total_count: 0`. La API existe para un repositorio de una cuenta personal, pero no se ha probado a crear una política.
 - **El `schedule` no llega cada 30 minutos.** Desde el 2026-11-27 los runs llegan cada 6 a 9 horas: por ejemplo, el 2026-12-06 a las 07:07, 16:31 y 23:07, y el 2026-12-07 a las 04:28 y 16:05. Todos los que llegaron desde el 2026-11-30 a las 10:26 tienen los trabajos saltados, porque `main` sigue en el despachador `7dd2fef`, que es anterior a la Tarea 18.
@@ -98,7 +98,7 @@ Si se prefiere no tocar la puerta, (b) con una ventana para el PR de `proyecto-p
 
 ## Lo que no se ha verificado
 
-- Si `pull_request_review` y `status` siguen funcionando: no ha habido ninguno desde el 2026-12-02.
+- Si `status` sigue funcionando: no ha habido ninguno desde el 2026-12-02.
 - Qué permiso pide crear una política y cómo se combina con la de por defecto.
 - Que la regla nueva de la puerta para los PR del despachador funcione con el PR del cambio.
 - El caso de Dependabot de la opción (b).
