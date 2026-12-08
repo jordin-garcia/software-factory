@@ -15,9 +15,15 @@ Todo vive en el repositorio de la factory (`jordin-garcia/software-factory`), co
 | `FACTORY_APP_ID` | Variable | Identifica la aplicación. No es secreto. | Trabajos de publicación; repos de producto. | Solo cambia si se recrea la aplicación. |
 | `FACTORY_APP_LOGIN` | Variable | Login del bot, formato `<slug>[bot]`. Se usa para comprobar el autor de los marcadores ocultos. | Todos los que leen marcadores; repos de producto. | Solo cambia si se recrea la aplicación. |
 | `FACTORY_APP_CLIENT_ID` | Variable | Client ID de la aplicación (empieza por `Iv`). No es secreto. `actions/create-github-app-token` lo pide desde la v3.4.0 en lugar de `app-id`. | Todos los trabajos que generan el token de la aplicación; repos de producto. | Solo cambia si se recrea la aplicación. |
-| `FACTORY_ACTIVA` | Variable | Interruptor general: `true` o `false`. | Todos los flujos. | No rota. Valor inicial `true`. |
+| `FACTORY_ACTIVA` | Variable | Interruptor general: `true` o `false`. También vive en cada repo de producto, donde la leen sus flujos. | Todos los flujos. En cada producto, la cambian `encender` y `apagar` (Tarea 18c). | No rota. Valor inicial `true`. |
 | `FACTORY_HORARIO` | Variable | Franja horaria de trabajo. | Planificación y reconciliación. | No rota. Valor inicial `00-24`. |
 | `FACTORY_ZONA_HORARIA` | Variable | Zona de `FACTORY_HORARIO`. | Igual que la anterior. | No rota. Valor inicial `UTC`. |
+
+Fuera de Actions, en la máquina de la persona operadora:
+
+| Nombre | Tipo | Qué puede hacer | Qué lo usa | Cómo se rota |
+|---|---|---|---|---|
+| Sesión de `gh` de la persona operadora, o `GH_TOKEN` | Token de la propia cuenta (no se guarda en ningún repositorio) | Lo que pueda la cuenta. `encender` y `apagar` solo escriben la variable `FACTORY_ACTIVA` de un proyecto de `proyectos.json` y lanzan su `factory.yml`: necesitan Variables y Actions en escritura (en un token clásico o de `gh`, el alcance `repo`). | `scripts/cli/encender.ts` y `scripts/cli/apagar.ts` (Tarea 18c). Nunca un flujo. | El de `gh`, con `gh auth refresh` o `gh auth login`. |
 
 Referencias adelantadas, aún sin crear:
 

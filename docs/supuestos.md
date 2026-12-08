@@ -587,6 +587,58 @@ Los demás hallazgos están en los riesgos y supuestos de arriba.
 
 No quedan restos en GitHub. La copia local de las mutaciones se borra al acabar.
 
+## Reconciliar al encender la factory (Tarea 18c, 2026-12-07)
+
+**Qué pasaba.** GitHub no emite ningún evento al cambiar una variable. Al volver a poner `FACTORY_ACTIVA` en `true`, lo que se pausó esperaba a la siguiente reconciliación, que solo corría por el `schedule`. En `proyecto-prueba` llega con 5 a 11 horas de retraso.
+
+**Qué cambia:**
+
+- La plantilla escucha `workflow_dispatch`, sin entradas. Llega a los proyectos con `actualizar-despachador`, que ya escribe la plantilla entera.
+- Con `workflow_dispatch`, el despachador solo corre `reconciliar` y, si hay PR abiertos de la factory, `reconciliar-puerta`. Ningún otro trabajo lo acepta: la guardia espera `issues`; la puerta, eventos de PR, `workflow_run` o `status`; y `post-merge`, el cierre de un PR. `registrar` corre si la reconciliación tiene algo que registrar, como con el `schedule`.
+- `scripts/cli/encender.ts --proyecto <nombre>` pone `FACTORY_ACTIVA=true` en el proyecto, mira que su `factory.yml` esté activo y lo lanza en `main`.
+  - Si no puede poner la variable, no lanza nada y acaba mal.
+  - Si el flujo está desactivado, no lo lanza, dice cómo activarlo y acaba mal. En un repositorio público, GitHub desactiva un flujo con `schedule` tras 60 días sin actividad, y entonces no corre con ningún evento: tampoco a la hora programada. Puede pasar justo con la factory apagada mucho tiempo. `encender` no lo activa solo: alguien pudo desactivarlo a mano.
+  - Si no puede lanzarlo por otra causa, dice por qué, con el mensaje de GitHub, avisa de que la reconciliación llegará con la hora programada y acaba bien: la factory ya está encendida.
+- **Una reconciliación reanuda como mucho una tarea**, y ninguna si hay otro run de `factory.yml` en cola o en curso (lo decidió la Tarea 18, para no agotar el cupo). Si al apagar quedaron varias en pausa, `encender` solo adelanta la primera: las demás esperan a la hora programada o a otro `encender` cuando acabe ese run. `encender` lo dice al acabar.
+- `scripts/cli/apagar.ts --proyecto <nombre>` pone `FACTORY_ACTIVA=false`. Lo que ya está en curso no se cancela.
+- Los dos solo tocan un proyecto de `proyectos.json`, por su nombre o su repositorio. Si la variable no existe, la crean.
+
+**Decisión: qué token usan.** El de la persona operadora, en su máquina: `GH_TOKEN` si está y, si no, el de su sesión de `gh` (`gh auth token`). Nunca se imprime. Motivos:
+
+- Hacen falta Variables y Actions en escritura en el proyecto.
+- El token de administración no sale del repositorio de la factory, y no tiene Actions. Usarlo exigiría un flujo en la factory y ampliar el PAT, y eso es crear o rotar una credencial.
+- La aplicación no tiene Variables ni Actions en escritura, a propósito. Su clave es un secreto de cada proyecto: con esos permisos, quien la tuviera podría encender la factory o lanzar flujos.
+- Es quien ya cambiaba la variable a mano con `gh variable set`. No añade ninguna credencial.
+- Con la sesión de `gh` o un token clásico basta el alcance `repo`. Con un PAT de grano fino: Variables y Actions en escritura sobre el proyecto. Sin acceso al repositorio, GitHub responde 404, y `encender` lo dice.
+- Queda en el inventario de [identidades.md](identidades.md).
+
+**Supuestos (sin verificar en vivo):**
+
+- Con `return_run_details: true`, lanzar un flujo devuelve 200 con `html_url`. Desde la versión 2026-03-10 de la API siempre es así. Si devolviera 204, `encender` da la URL del flujo.
+- El run lanzado lee `FACTORY_ACTIVA` ya en `true`: la variable se pone antes, y `vars` se lee al empezar el run. No se ha medido si GitHub tarda en propagarla.
+- Hasta fusionar el PR del despachador, el `factory.yml` de `main` no escucha `workflow_dispatch`. `encender` recibe un 422, lo dice y acaba bien.
+- Fuera de `FACTORY_HORARIO`, la reconciliación corre pero no reanuda nada, igual que con el `schedule`.
+
+**Riesgos que se aceptan:**
+
+- Quien tiene escritura en el proyecto puede lanzar `factory.yml` a mano y forzar una reconciliación. No amplía lo que ya podía hacer: cambiar etiquetas relanza los roles, y ya tiene los secretos. La reconciliación es determinista, comparte grupo de concurrencia con la del `schedule` y arranca como mucho un rol por vuelta.
+- `encender` lanza la reconciliación aunque la factory ya estuviera encendida. Es lo mismo que una vuelta del `schedule`.
+- **`encender` puede tumbar la aprobación de un PR del despachador.** Es el riesgo de la Tarea 18b: si cambió la plantilla, el `reconciliar-puerta` del despachador de `main` deja ese PR en `failure`, y hay que volver a aprobarlo. Antes solo lo provocaba el `schedule`; ahora también `encender`.
+- No se prueba que, sin `GH_TOKEN`, se use la sesión de `gh`: haría falta un `gh` falso, y en Windows `execFileSync` no ejecuta un `.cmd`. Sí se prueba que sin las dos no toca nada.
+
+**Tests, mutaciones y revisión.** Una revisión con contexto limpio, en solo lectura, no encontró nada grave. Señaló:
+
+- que un `factory.yml` desactivado por inactividad hacía que `encender` diera un diagnóstico equivocado y prometiera una hora programada que no llegaría: ahora mira el estado del flujo antes de lanzarlo;
+- que una reconciliación solo reanuda una tarea, y las docs no lo decían;
+- que un token sin acceso al repositorio recibe 404 y el mensaje no apuntaba a los permisos;
+- frases inexactas en las docs y en dos comentarios, y que faltaba la credencial en `identidades.md`.
+
+Quedan como riesgo aceptado la aprobación tumbada de un PR del despachador y el camino de `gh auth token` sin test.
+
+3209 tests en Windows. Las mutaciones se hicieron sobre una copia, con un control sin mutar que pasa: murieron las 42, sobre `interruptor.ts`, `interruptor-io.ts`, los `if` del despachador y la plantilla. Los arreglos de la revisión no han tenido otra pasada.
+
+No quedan restos en GitHub: no se ha lanzado nada ni cambiado ninguna variable. La copia local de las mutaciones se borra al acabar.
+
 ## Restos de los experimentos
 
 Estado tras la limpieza del 2026-11-26:

@@ -66,6 +66,7 @@ Repositorio de la factory:
 | `scripts/lib/puerta.ts` | Regla de la puerta de aprobación |
 | `scripts/lib/verificador.ts` | Salud de la rama principal tras el merge |
 | `scripts/lib/reconciliar.ts` | Tareas atascadas y reanudación tras una pausa |
+| `scripts/lib/interruptor.ts` | Qué proyecto se enciende o se apaga, y qué se dice si no se lanza la reconciliación |
 | `scripts/lib/metricas.ts` | Métricas y criterio de aprobación delegada |
 | `scripts/lib/proyecto.ts` | Lógica pura de crear un proyecto |
 | `scripts/lib/tablero.ts` | Columna del tablero para cada estado |
@@ -1106,6 +1107,47 @@ export function esPlantillaDespachador(main: string | null, nuevo: string | null
   - Después, en un PR de tarea, `synchronize` lanza la puerta y el cierre lanza `post-merge`.
 
 Cambia también el Step 7 de la Tarea 7: el evento de PR es `pull_request`. Y el Expected del Step 5 de la Tarea 20: en el PR de un fork corren `ci` y `factory.yml` sin secretos, y ningún trabajo de la factory pasa de su `if`.
+
+### Tarea 18c: Reconciliar al encender la factory
+
+GitHub no emite ningún evento al cambiar una variable. Al volver a poner `FACTORY_ACTIVA` en `true`, lo que se pausó espera a la siguiente reconciliación. Solo corre por el `schedule`, que en `proyecto-prueba` llega con 5 a 11 horas de retraso.
+
+**Files:**
+- Create: `scripts/lib/interruptor.ts`, `scripts/cli/interruptor-io.ts`, `scripts/cli/encender.ts`, `scripts/cli/apagar.ts`, `tests/fixtures/github-interruptor.mjs`
+- Modify: `plantillas/web-estatica/.github/workflows/factory.yml`, `.github/workflows/despachador.yml`
+- Test: `tests/interruptor.test.ts`, `tests/despachador.test.ts`, `tests/plantilla.test.ts`
+
+**Interfaces:**
+
+```ts
+export const VARIABLE_ACTIVA = 'FACTORY_ACTIVA';
+export const FLUJO_PROYECTO = 'factory.yml';
+// El proyecto de proyectos.json con ese nombre o ese repositorio. Lanza si no está.
+export function buscarProyecto(registro: Proyecto[], nombre: string): Proyecto;
+// Por qué no se lanzó la reconciliación, según el estado HTTP y el mensaje de GitHub, y que llegará con la hora programada.
+export function avisoSinLanzamiento(estado: number | undefined, detalle?: string): string;
+// Null si el flujo está activo; si no, que no correrá con ningún evento y cómo activarlo.
+export function avisoFlujoInactivo(estado: string, repo: string): string | null;
+```
+
+- [ ] **Step 1: Escribir los tests.**
+  - La plantilla escucha también `workflow_dispatch`, sin entradas.
+  - Con `workflow_dispatch`, el despachador solo arranca `reconciliar`, y `reconciliar-puerta` si hay cabezas. Aunque el evento traiga una etiqueta, un PR o un run, no corren la guardia, la puerta ni `post-merge`.
+  - `buscarProyecto` y `avisoSinLanzamiento`.
+  - `encender`, con una API falsa: pone la variable antes de lanzar `factory.yml` en `main`. Si la variable no existe, la crea. Si el flujo está desactivado, no lo lanza, dice cómo activarlo y acaba mal. Si el lanzamiento falla por otra causa, avisa y acaba bien. Si la variable falla, no lanza nada y acaba mal. Avisa de que reanuda como mucho una tarea. No toca un proyecto que no está en el registro y no imprime el token.
+  - El `if` del trabajo de la plantilla deja pasar `workflow_dispatch`.
+  - `apagar` pone `false` y no lanza nada.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3: Implementarlo.**
+  - `workflow_dispatch:` en la plantilla, y en los `if` de `reconciliar` y `reconciliar-puerta`.
+  - `encender` y `apagar` con el token de la persona operadora: `GH_TOKEN` o, si no está, `gh auth token`.
+- [ ] **Step 4:** Run `npm test` y `npm run tipos`. Expected: PASS. Mutaciones sobre la lógica nueva, en una copia y con un control sin mutar.
+- [ ] **Step 5:** Commit `feat: reconciliar al encender la factory`.
+- [ ] **Step 6: Verificación manual en `proyecto-prueba`.** Pide permiso antes de lanzar flujos y de cambiar variables.
+  - Lanzar `actualizar-despachador` con el commit de esta tarea. Expected: un PR que añade `workflow_dispatch` y cambia el commit. La puerta de `main` lo deja en `failure`; al aprobarlo una persona, la del commit nuevo lo aprueba.
+  - Con el PR fusionado, `npx tsx scripts/cli/apagar.ts --proyecto proyecto-prueba`. Expected: `FACTORY_ACTIVA=false`, ningún run.
+  - `npx tsx scripts/cli/encender.ts --proyecto proyecto-prueba`. Expected: `FACTORY_ACTIVA=true` y la URL de un run de `factory.yml` con el evento `workflow_dispatch`, en el que solo corre `reconciliar` (y `reconciliar-puerta`, si hay PR abiertos de la factory). Si había una tarea en pausa, la reanuda.
+  - Antes de fusionar el PR, `encender` avisa de que `factory.yml` aún no escucha `workflow_dispatch`, y acaba bien.
 
 ### Tarea 19: Métricas y criterio de aprobación delegada
 
