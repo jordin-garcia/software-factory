@@ -18,6 +18,8 @@ on:
   status:
   schedule:
     - cron: '*/30 * * * *'
+  # Lo lanza `encender` de la factory: GitHub no emite ningún evento al cambiar FACTORY_ACTIVA. Solo corre la reconciliación.
+  workflow_dispatch:
 
 # El token de Actions solo lee. Lo que escribe en GitHub lo hace el token de la aplicación de la factory.
 permissions:

@@ -118,6 +118,22 @@ describe('trabajos del despachador', () => {
       expect([nombre, corre(t.if, { evento: 'schedule', needs })]).toEqual([nombre, nombre === RECONCILIAR]);
     }
   });
+  // Lo lanza `encender` al poner FACTORY_ACTIVA en true: lo mismo que la hora programada, y nada más.
+  test('lanzarlo a mano solo lanza la reconciliación', () => {
+    for (const [nombre, t] of trabajos) {
+      const needs = Object.fromEntries(necesita(t).map(n => [n, 'skipped'] as [string, Resultado]));
+      expect([nombre, corre(t.if, { evento: 'workflow_dispatch', needs })]).toEqual([nombre, nombre === RECONCILIAR]);
+    }
+  });
+  // Los demás esperan a alguno de los que no esperan a nadie: basta con que estos no corran.
+  test('lanzarlo a mano, aunque el evento traiga una etiqueta, un PR o un run, solo arranca la reconciliación', () => {
+    const iniciales = trabajos.filter(([, t]) => necesita(t).length === 0);
+    expect(iniciales.map(([n]) => n).toSorted()).toEqual(['guardia', 'post-merge', 'puerta', 'reconciliar']);
+    for (const datos of [{}, ...Object.values(DATOS_PUERTA), FUSION])
+      for (const etiqueta of ['', ...ESTADOS])
+        for (const [nombre, t] of iniciales)
+          expect([nombre, corre(t.if, { evento: 'workflow_dispatch', datos, etiqueta })]).toEqual([nombre, nombre === RECONCILIAR]);
+  });
   test('el cierre de un PR fusionado solo lanza post-merge', () => {
     for (const [nombre, t] of trabajos) {
       const needs = Object.fromEntries(necesita(t).map(n => [n, 'skipped'] as [string, Resultado]));
@@ -776,9 +792,10 @@ describe('reconciliar', () => {
   const t = despachador.jobs[RECONCILIAR];
   const evento = (e: string) => corre(t.if, { evento: e });
 
-  test('solo corre a la hora programada', () => {
+  test('solo corre a la hora programada o lanzado a mano', () => {
     expect(evento('schedule')).toBe(true);
-    for (const e of ['issues', 'pull_request', 'pull_request_target', 'pull_request_review', 'workflow_run', 'status', 'push', 'workflow_dispatch']) expect(evento(e)).toBe(false);
+    expect(evento('workflow_dispatch')).toBe(true);
+    for (const e of ['issues', 'pull_request', 'pull_request_target', 'pull_request_review', 'workflow_run', 'status', 'push', 'repository_dispatch', 'workflow_call']) expect(evento(e)).toBe(false);
   });
   test('no espera a ningún trabajo', () => expect(necesita(t)).toEqual([]));
   test('ninguna etiqueta la lanza', () => {
@@ -837,8 +854,9 @@ describe('reconciliar', () => {
 
   test('no tiene nada más', () => expect(Object.keys(t).toSorted()).toEqual(['concurrency', 'if', 'outputs', 'runs-on', 'steps', 'timeout-minutes']));
 
-  test('el factory.yml de la plantilla escucha la hora programada', () =>
-    expect(Object.keys((parse(readFileSync('plantillas/web-estatica/.github/workflows/factory.yml', 'utf8')) as { on: object }).on)).toContain('schedule'));
+  test('el factory.yml de la plantilla escucha la hora programada y se puede lanzar a mano', () =>
+    expect(Object.keys((parse(readFileSync('plantillas/web-estatica/.github/workflows/factory.yml', 'utf8')) as { on: object }).on))
+      .toEqual(expect.arrayContaining(['schedule', 'workflow_dispatch'])));
 });
 
 describe('reconciliar-puerta', () => {
@@ -858,7 +876,11 @@ describe('reconciliar-puerta', () => {
     expect(con('skipped', '')).toBe(false);
     expect(con('cancelled', '["abc"]', { cancelado: true })).toBe(false);
   });
-  test('solo a la hora programada', () => expect(con('success', '["abc"]', { evento: 'issues' })).toBe(false));
+  test('solo a la hora programada o lanzada a mano', () => {
+    expect(con('success', '["abc"]', { evento: 'workflow_dispatch' })).toBe(true);
+    for (const evento of ['issues', 'pull_request', 'pull_request_review', 'workflow_run', 'status', 'push'])
+      expect(con('success', '["abc"]', { evento })).toBe(false);
+  });
 
   test('una vuelta de la puerta por cabeza, y una que falla no para a las demás', () =>
     expect(t.strategy).toEqual({ 'fail-fast': false, matrix: { sha: '${{ fromJSON(needs.reconciliar.outputs.cabezas) }}' } }));

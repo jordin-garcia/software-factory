@@ -125,7 +125,7 @@ describe('flujos de la plantilla', () => {
 
   test('factory.yml escucha los eventos del plan', () => {
     const f = leerYaml('.github/workflows/factory.yml');
-    expect(Object.keys(f.on).sort()).toEqual(['issues', 'pull_request', 'pull_request_review', 'schedule', 'status', 'workflow_run']);
+    expect(Object.keys(f.on).sort()).toEqual(['issues', 'pull_request', 'pull_request_review', 'schedule', 'status', 'workflow_dispatch', 'workflow_run']);
     expect(f.on.issues.types).toEqual(['labeled']);
     // Al reabrirlo o cambiarle la base, la puerta tiene que volver a mirarlo.
     // pull_request_target está bloqueado por defecto en los repositorios públicos desde el 2026-12-02.
@@ -134,6 +134,8 @@ describe('flujos de la plantilla', () => {
     expect(f.on.pull_request_review.types).toEqual(['submitted', 'dismissed']);
     expect(f.on.workflow_run).toEqual({ workflows: ['ci'], types: ['completed'] });
     expect(f.on.schedule).toEqual([{ cron: '*/30 * * * *' }]);
+    // Al encender la factory, la reconciliación se lanza a mano: GitHub no avisa al cambiar una variable. Sin entradas que leer.
+    expect(f.on.workflow_dispatch).toBeNull();
   });
 
   test('factory.yml llama al despachador fijado por SHA y le pasa ese mismo SHA', () => {
@@ -162,6 +164,18 @@ describe('flujos de la plantilla', () => {
     const [trabajo] = Object.values(leerYaml('.github/workflows/factory.yml').jobs) as any[];
     expect(trabajo.if).toContain('github.event.pull_request.head.repo.full_name == github.repository');
     expect(trabajo.if).toContain('github.event.workflow_run.head_repository.full_name == github.repository');
+  });
+
+  // Lanzado a mano, el evento no trae PR ni run: tiene que llegar al despachador, que solo reconcilia.
+  test('factory.yml se ejecuta lanzado a mano o a la hora programada, y no con el PR de un fork', () => {
+    const [trabajo] = Object.values(leerYaml('.github/workflows/factory.yml').jobs) as any[];
+    // Como GitHub: lo que no existe vale null, y null == null.
+    const js = (trabajo.if as string).replace(/\bgithub\.[\w.]+/g, ruta => ruta.replaceAll('.', '?.'));
+    const corre = (event: object) => new Function('github', `return Boolean(${js})`)({ repository: 'a/b', event }) as boolean;
+    expect(corre({})).toBe(true);
+    expect(corre({ pull_request: { head: { repo: { full_name: 'a/b' } } } })).toBe(true);
+    expect(corre({ pull_request: { head: { repo: { full_name: 'otro/b' } } } })).toBe(false);
+    expect(corre({ workflow_run: { head_repository: { full_name: 'otro/b' } } })).toBe(false);
   });
 
   test('factory.yml solo concede permisos de lectura al token de Actions', () => {

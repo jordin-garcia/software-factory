@@ -665,8 +665,9 @@ jobs:
   # La reconciliación de cada media hora: reintenta lo que lleva 6 horas parado, reanuda lo que estaba en pausa, libera las tareas que
   # tocan y vuelve a verificar los PR fusionados que nadie verificó. No gasta cupo por sí misma: lo gasta el rol que se relanza al cambiar
   # la etiqueta, y solo arranca uno por vuelta. Sin agente, y sin clonar nada del producto.
+  # También la lanza a mano `encender` al poner FACTORY_ACTIVA en true, para no esperar a la hora programada. Así solo corren ella y lo que cuelga de ella.
   reconciliar:
-    if: github.event_name == 'schedule'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     # Puede verificar una tarea, que espera hasta 15 minutos.
     timeout-minutes: 30
@@ -723,7 +724,7 @@ jobs:
   reconciliar-puerta:
     needs: reconciliar
     if: >-
-      !cancelled() && github.event_name == 'schedule' &&
+      !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       needs.reconciliar.outputs.cabezas != '' && needs.reconciliar.outputs.cabezas != '[]'
     strategy:
       fail-fast: false

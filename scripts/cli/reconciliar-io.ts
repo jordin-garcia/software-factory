@@ -1,5 +1,5 @@
-// La reconciliación: lo que la factory hace sola cada media hora, sin que ningún evento la lance. Recibe el cliente y la verificación,
-// para poder probarla con unos falsos. No gasta cupo por sí misma: lo gasta el rol que se relanza al cambiar la etiqueta.
+// La reconciliación: lo que la factory hace sola cada media hora, sin que ningún evento de una tarea la lance. También la lanza a mano
+// `encender`. Recibe el cliente y la verificación, para poder probarla con unos falsos. No gasta cupo por sí misma: lo gasta el rol que se relanza al cambiar la etiqueta.
 import { ETIQUETAS, leerEstado, leerUltimaTransicion } from '../lib/estados.js';
 import type { ClienteGitHub, Issue } from '../lib/github.js';
 import type { Permiso } from '../lib/tipos.js';
