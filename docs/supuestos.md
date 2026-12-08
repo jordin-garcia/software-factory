@@ -731,7 +731,10 @@ Así quedan verificados en vivo `pull_request` en un PR de la misma rama, que `p
 
 El `post-merge` de un PR de tarea por `pull_request` se verificó con el [PR #23](https://github.com/jordin-garcia/proyecto-prueba/pull/23) del issue #20. Lo fusionó la fusión automática al aprobarlo la persona operadora (`1c5b751`). El cierre corrió por `pull_request` ([run](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/47992831591)): `post-merge` pasó la #20 a `factory:hecha` y la cerró, y `registrar` dejó su entrada.
 
-Sigue sin verificar el caso de Dependabot.
+Siguen sin verificar:
+
+- El caso de Dependabot.
+- Que `synchronize` por `pull_request` lance la puerta en un PR de tarea. El PR #23 tuvo un solo commit (`b6b5cdb`) y no hubo ningún `synchronize`. Con `pull_request_target` sí se vio, en el Step 7 de la Tarea 16 (PR #5). Por `pull_request` solo se han visto en vivo `opened`, el cierre y la revisión.
 
 ## Reconciliar al encender la factory (Tarea 18c, 2026-12-07)
 
