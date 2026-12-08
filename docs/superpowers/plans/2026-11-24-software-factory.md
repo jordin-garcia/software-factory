@@ -512,7 +512,7 @@ export function rutaResumen(r: ResumenEjecucion): string;   // ejecuciones/<issu
 export function agregarEntrada(indice: ResumenEjecucion[], r: ResumenEjecucion): ResumenEjecucion[];
 ```
 
-`agregarEntrada` no duplica si ya hay una entrada con la misma `urlEjecucion` y el mismo `rol`, y devuelve el índice ordenado por `inicio`. El índice se guarda en `ejecuciones/indice.json`.
+`agregarEntrada` no duplica si ya hay una entrada con la misma `urlEjecucion`, el mismo `issue` y el mismo `rol`, y devuelve el índice ordenado por `inicio`. El índice se guarda en `ejecuciones/indice.json`.
 
 - [ ] **Step 1: Escribir los tests**
 

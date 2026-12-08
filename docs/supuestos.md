@@ -538,6 +538,139 @@ Es determinista: no lleva agente ni gasta cupo.
 - **Varias fusiones seguidas:** cada `post-merge` mide su commit, y el CI de un commit no dice nada del siguiente.
 - **Un aviso de la aplicación no se puede implementar:** el freno de `preparar-tarea` lo bloquea, también si una persona le pone una etiqueta de rol por error.
 
+## Reconciliación, pausa y reintento (Tarea 18, 2026-12-06)
+
+**Qué hace.** Cada media hora, con el evento `schedule` del `factory.yml` de cada proyecto, el trabajo `reconciliar` del despachador recorre los issues abiertos que tienen alguna etiqueta `factory:*`:
+
+- **Dos estados:** deja solo `factory:bloqueada`, como hace la guardia.
+- **`factory:en-pausa`:** si la factory puede trabajar (activa y en su horario), lo devuelve al estado del que venía, según la última transición de la aplicación. Si no se sabe cuál era, lo bloquea.
+- **Un estado que avanza solo** (`lista`, `plan-aprobado`, `implementar`, `en-revision`, `cambios-pedidos`, `fusionada`) **sin actividad durante más de 6 h:**
+  - la primera vez lo reintenta, con un comentario que lleva el marcador `<!-- factory:reintento estado=X -->`;
+  - si ya se reintentó, lo bloquea.
+  - Si el estado gasta cupo y la factory no puede trabajar, espera.
+- **`factory:en-curso`:** libera la tarea que toca o, si todas están hechas, completa la especificación. Solo con la factory activa y en su horario.
+- **Las cabezas de los PR abiertos de la factory** pasan a `reconciliar-puerta`, que vuelve a evaluar la puerta en cada una.
+
+Es determinista: no lleva agente. Solo gasta cupo el rol que arranca al cambiar la etiqueta, y como mucho hay un arranque por vuelta:
+- reanudar o reintentar un rol con agente o `plan-aprobado`, que libera el implementador de la primera tarea;
+- liberar una tarea;
+- o, con la factory en marcha, verificar, que si `main` está sana libera la siguiente.
+
+Si al ir a escribir el issue cambió, no lo toca y el arranque queda para otro. Hace también como mucho una verificación por vuelta, al final: puede tardar 15 minutos, y lo demás se decidiría con datos viejos.
+
+**Decisiones de la persona operadora (2026-12-05):**
+
+1. **`factory:fusionada` parada.** La reconciliación no cambia la etiqueta: el verificador lo lanza el cierre del PR. Busca el último PR fusionado de la rama `factory/tarea-N` y vuelve a lanzar el verificador en su propio trabajo (`comprobarFusion` + `verificarFusion`).
+   - Eso es el único reintento: si ya se reintentó, bloquea.
+   - Si no encuentra el PR, o el verificador no lo acepta (no lo abrió la aplicación, no fue a `main`…), bloquea diciendo por qué.
+2. **Con la factory apagada o fuera de horario, la guardia pausa.** En lugar de esperar sin tocar nada, pasa el issue a `factory:en-pausa` con una transición de origen `sistema` y el motivo («la factory está apagada» o «fuera de horario»). La reconciliación lo reanuda cuando se puede. Si no, la tarea habría esperado 6 h a que la reconciliación la viera parada.
+3. **Pendientes de las Tareas 16 y 17 que entran:**
+   - una tarea en `factory:esperando-aprobacion` con su PR fusionado hace más de 6 h se verifica, como en la decisión 1;
+   - la puerta se vuelve a evaluar en cada PR abierto de la factory;
+   - las especificaciones en curso liberan su tarea o se completan;
+   - los textos que pedían «vuelve a poner la etiqueta» o «ponle» piden ahora «deja X como su única etiqueta de estado».
+
+   **Quedan fuera:** que una tarea bloqueada pare la cola de su especificación, y `duracionSeg` 0 (Tarea 19).
+4. **Qué reintentos cuentan:** los de su estado actual desde la última transición de la aplicación que no entra ni sale de la pausa. Por la pausa pasan los propios reintentos y las pausas por cupo, así que no cuentan como entrar. Si una persona desbloquea el issue a mano, tiene otro reintento.
+
+**Decisiones tras la primera revisión (2026-12-06):**
+
+5. **Pausas sin fin.** Un rol que se pausa por cupo, se reanuda y vuelve a pausarse daría vueltas para siempre. La reconciliación cuenta las pausas desde que el issue entró en su estado, sin contar las de la guardia (factory apagada o fuera de horario) ni las de los reintentos. A la tercera lo bloquea, diciendo que puede que se cancele, que no haya cupo o que algo lo confunda con un límite.
+6. **Quién puso la etiqueta.** La guardia ignora una etiqueta que pone alguien sin escritura. Al reintentar, la etiqueta la pone la aplicación, y la guardia la aceptaría. Por eso, antes de reintentar (también antes de volver a verificar), mira en los eventos del issue quién la puso por última vez. Si no fue la aplicación ni alguien con escritura, o no se sabe, lo bloquea diciendo por qué.
+7. **La cola de la factory.** Cada cambio de etiqueta lanza una ejecución, y los roles con agente comparten una cola. Antes de escribir nada, si la factory puede trabajar, la reconciliación mira con `actions: read` si hay ejecuciones de `factory.yml` en cola o en curso, sin contar la suya. Si las hay, no arranca nada en esa vuelta. Lo que no arranca un rol (bloquear, por ejemplo) sigue.
+
+**Precisiones al plan:**
+
+- **Cómo se reintenta.** Poner la misma etiqueta otra vez no lanza ningún evento. Por eso el reintento pasa por la pausa, `X` → `factory:en-pausa` → `X`, con dos cambios de etiquetas.
+  - El comentario de reintento va antes: si algo falla después, el reintento ya cuenta y la vez siguiente se bloquea en lugar de repetir sin fin.
+  - Si muere a mitad, queda en pausa con su transición, y la vuelta siguiente lo reanuda.
+- **«Sin actividad»** es el `updated_at` del issue. Lo mueven también los comentarios de una persona.
+- **Lo listado se relee** antes de escribir. Si cambió su estado, o su `updated_at` (alguien comentó o lo tocó), no se toca.
+- **`esperando-aprobacion` con el PR fusionado** solo se verifica si el PR se fusionó después de que el issue entrase en ese estado: un PR de una vuelta anterior no cuenta.
+- **Si la verificación de la reconciliación falla,** el comentario no pide relanzar la ejecución: el reintento ya cuenta, y la próxima vez que la vea parada la bloqueará y dirá cómo seguir. La salida `registrar` se escribe antes de verificar, por si el trabajo se corta por tiempo.
+- **Un fallo en un issue no para a los demás.** Se cuenta, y el trabajo termina mal al final para que se vea.
+- **Paso 6:** el planificador, el implementador y el revisor ya trataban `en-pausa` igual, con el motivo «cupo agotado» y sin publicar nada más. Ahora hay un test que lo comprueba, y otro de que lo que pausan se reanuda en su estado.
+- **`reconciliar-puerta`:**
+  - es una matriz de las cabezas, con `fail-fast: false`, que comparte con la puerta de los eventos el grupo de concurrencia por commit;
+  - como son varias a la vez y el artefacto `resumen` es de uno solo, cada una registra lo suyo en el mismo trabajo;
+  - el registro usa un segundo token, que solo escribe contenido y se pide después de la puerta.
+- **Verificador:** su manera de seguir la cola (liberar, bloquear la especificación atascada o completarla) es ahora `seguirColaDe`, compartida con la reconciliación. El arreglo de la Tarea 17 va en su propio commit, `898341a`.
+- **Sin cambiar:** `ANULACION_PLAN` («pon la etiqueta `factory:lista`») es el texto de un marcador; cambiarlo dejaría de reconocer las anulaciones antiguas. `renderizarComentarioPlan`, `renderizarIndiceTareas` y `scripts/lib/puerta.ts` tampoco cambian, y `FACTORY_APROBACION_DELEGADA` sigue sin activar.
+
+**Permisos.**
+
+- **Token de `reconciliar`:** `issues: write`, más `actions`, `contents`, `metadata` y `pull-requests` en lectura. Necesita lo mismo que `post-merge`, porque puede verificar. `actions: read` sirve además para mirar la cola de la factory.
+- **`reconciliar-puerta`:** el token de la puerta y, solo para registrar, uno con `contents: write`.
+
+Como en las tareas anteriores, **no se puede demostrar que los de lectura sean los mínimos**: en un repositorio público todas esas lecturas funcionan sin ellos.
+
+**Tests, mutaciones y revisión.**
+
+- 3119 tests pasan y `tsc` no da errores.
+- **Mutaciones,** en una copia con un control sin mutar por grupo. Primera tanda: 87 de 89 mueren. Tras la revisión, sobre el código nuevo: 32 de 32 mueren. Dos de esas, la verificación doble y el arranque de `plan-aprobado` con la factory parada, sobrevivían hasta que se añadieron sus tests. En los arreglos de la segunda revisión mueren todas. Sobreviven dos equivalentes:
+  - `fecha-invalida-cero`: tratar una fecha ilegible como 0 en lugar de −∞ da el mismo orden con fechas reales;
+  - `pausa-no-comprueba`: quitar la comprobación de que la pausa llegó, porque `pasarA` ya devuelve el estado final y el paso siguiente no se da.
+- **Revisión en contexto nuevo y solo lectura, tres pasadas.**
+  - La primera pidió:
+    - contar las pausas;
+    - mirar quién puso la etiqueta;
+    - mirar la cola;
+    - releer `updated_at`;
+    - verificar al final;
+    - ver con qué PR se entró en `esperando-aprobacion`;
+    - y otros arreglos menores.
+  - La segunda encontró que `reconciliar-puerta` perdía registros: la clave del índice era ejecución + rol, y en la matriz todos comparten ejecución y rol. Ahora la clave lleva el issue, como ya lo llevaba la ruta del archivo. Encontró también que liberar una tarea que fallaba a mitad no gastaba el arranque.
+  - La tercera revisó esos dos arreglos.
+
+**Verificación manual en `proyecto-prueba` (2026-12-07 y 08).**
+
+- **CI de la factory.** El de `269b551` falló en `plantilla`: el análisis OSV marcó `minimatch` 11.0.9 por [GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w), publicado ese día. Se subió a 11.0.10 en el lockfile de la plantilla, en su propio commit (`34875e5`), y el CI pasó.
+- **El mismo aviso en `proyecto-prueba`.** Su lockfile tenía la misma versión, así que `estatico` fallaba en todos sus PR, también en el del despachador. Decisión de la persona operadora: un PR aparte con ventana de `enforce_admins`.
+  - El [PR #19](https://github.com/jordin-garcia/proyecto-prueba/pull/19) solo cambia `package-lock.json`. Se fusionó en `e021260` dentro de la ventana, que abrió y cerró la persona operadora con tres comandos. Después, `enforce_admins` estaba otra vez en `true`.
+- **Despachador `34875e5`.** `actualizar-despachador` abrió el [PR #18](https://github.com/jordin-garcia/proyecto-prueba/pull/18). La persona operadora lo aprobó y se fusionó **sin `--admin`** (`3c6233d`).
+- **`pull_request_target` bloqueado.** Su cierre acabó en `startup_failure`: desde el 2026-12-02, GitHub lo bloquea por defecto en los repositorios públicos. Se resolvió en la Tarea 18b, más abajo. Mientras tanto, la puerta llegaba por `workflow_run` y `pull_request_review`, pero `post-merge` no corría.
+- **Paso 7, con la factory apagada:**
+  - `FACTORY_ACTIVA=false` a las 17:47:41 UTC.
+  - Al poner `factory:implementar` en el [issue #20](https://github.com/jordin-garcia/proyecto-prueba/issues/20), solo corrió la guardia ([run](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/47883171076)). Pasó el issue a `factory:en-pausa` con «Origen: sistema. Motivo: la factory está apagada».
+  - La etiqueta `factory:en-pausa` volvió a lanzar solo la guardia ([run](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/47883249645)). No corrió ningún agente.
+- **Paso 7, al encenderla:**
+  - `FACTORY_ACTIVA=true` a las 18:22:40 UTC.
+  - **El `schedule` no llegó.** El último run programado fue a las 16:05 UTC, y en las 12 horas siguientes no llegó ninguno. Antes llegaban cada 5 a 11 horas.
+  - Por eso la reanudación se verificó con `encender` (Tarea 18c), una vez su `factory.yml` llegó al proyecto con el [PR #22](https://github.com/jordin-garcia/proyecto-prueba/pull/22). Lanzó `factory.yml` por `workflow_dispatch` ([run](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/47982691558)). Solo corrió `reconciliar`, que registró `#20: reanudar (la factory puede volver a ejecutar)`.
+  - #20 pasó de `factory:en-pausa` a `factory:implementar` con «Origen: sistema. Motivo: se reanuda: la factory puede volver a ejecutar». Esa etiqueta lanzó el implementador ([run](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/47982740037)), que gasta cupo.
+  - Antes de lanzarla no había ningún run en cola ni en curso. La comprobación de la cola no aplazó la reanudación: no confundió el run de la propia reconciliación con otro.
+
+**Lo que se verificó solo en parte o de otra forma:**
+
+- **La reanudación se verificó por `workflow_dispatch`, no por `schedule`.** El trabajo y el código son los mismos; solo cambia el evento que los lanza. Que el `schedule` lance `reconciliar` con el despachador de la Tarea 18 no se ha visto en vivo: los runs programados de antes eran de despachadores sin ese trabajo.
+- **No se probaron en vivo:**
+  - el reintento tras 6 horas parado y el bloqueo al segundo;
+  - el tope de tres pausas;
+  - el bloqueo por una etiqueta puesta sin permiso de escritura;
+  - volver a verificar un PR fusionado;
+  - `reconciliar-puerta` y su registro en matriz;
+  - liberar o completar una especificación;
+  - el aplazamiento por la cola.
+
+  Lo cubren los tests y las mutaciones.
+- **El aviso de Octokit.** Al lanzar el flujo, Octokit avisó de que el endpoint de `dispatches` que usa tiene la retirada prevista para el 10 de marzo de 2028. No afecta ahora.
+
+**Riesgos que se aceptan:**
+
+- **Dos verificaciones a la vez del mismo PR.** El grupo de concurrencia de `post-merge` es por PR y el de la reconciliación por repositorio. Pasa si alguien relanza un `post-merge` fallido justo cuando la reconciliación lo vuelve a verificar. Con la factory parada no se mira la cola. Es poco probable; lo peor es un aviso de incidencia repetido.
+- **`listarIssues` lee también los cerrados** (`state: all`), porque así lo necesitan otros roles. Se filtran después: cuesta más peticiones en proyectos grandes.
+- **La cuenta de arranques vive en el envoltorio** (`reconciliar-io.ts`), no en una función pura. Está cubierta por tests y mutaciones del envoltorio.
+- **`esperando-aprobacion` puede tener dos reintentos.** Volver a verificar pasa la tarea a `fusionada`, y esa entrada pone a cero la cuenta. Si el verificador falla después, `fusionada` tiene otro reintento antes de bloquearse. Tiene límite.
+- **`reconciliar-puerta` puede arrancar un rol fuera del arranque de la vuelta.** Pasa si recupera una petición de cambios perdida: pasa la tarea a `cambios-pedidos`, y eso lanza el implementador sin mirar la cola. Solo pasa cuando se perdió un evento.
+- **Completar o bloquear una especificación atascada espera** a que la factory pueda trabajar y quede arranque, aunque eso no arranca nada. Solo es un retraso.
+- **Un conflicto de etiquetas se bloquea sin mirar quién lo provocó.** Alguien con `triage` puede añadir otro estado y dejar la tarea bloqueada. Solo la para; la retoma una persona.
+- **«Sin actividad» cuenta cualquier actividad,** también los comentarios de una persona: alguien que comenta cada pocas horas retrasa el reintento.
+- **No se sabe si `registrar=true` sobrevive a un corte por tiempo.** Se escribe antes de verificar. Si GitHub no lee `GITHUB_OUTPUT` de un paso cortado, ese resumen no se registra.
+- **Muchos registros a la vez:** `registrar.ts` reintenta 5 veces. Con muchos PR en la matriz puede no bastar. Falla el trabajo, no el estado de la factory.
+- **Sin cambiar:**
+  - `ANULACION_PLAN` sigue diciendo «pon la etiqueta»;
+  - el texto de la especificación atascada sigue diciendo «no es de esta especificación».
+
 ## `pull_request` en lugar de `pull_request_target` (Tarea 18b, 2026-12-07)
 
 **Qué pasó.** Desde el 2026-12-02, GitHub bloquea por defecto `pull_request_target` en los repositorios públicos. En `proyecto-prueba`, cada uno de esos eventos acaba en `startup_failure` sin trabajos. Así se perdían la puerta en `opened`, `synchronize` y `edited`, y todo `post-merge`. Las opciones, lo que cubría cada evento y la comprobación de seguridad están en [pull-request-target.md](pull-request-target.md).
@@ -586,6 +719,19 @@ Los demás hallazgos están en los riesgos y supuestos de arriba.
 3162 tests en Windows. Las mutaciones se hicieron sobre una copia, con un control sin mutar que pasa: de 19 sobre la regla nueva, `actualizar-despachador` y el envoltorio de la puerta, murieron 18. La que sobrevive quita `validarSha` de `plantillaFactoryYml`, y es equivalente: `actualizarShaDespachador` lo valida justo después. Los arreglos de la revisión no han tenido otra pasada.
 
 No quedan restos en GitHub. La copia local de las mutaciones se borra al acabar.
+
+**Verificación en vivo (2026-12-07 y 08).** `actualizar-despachador` con `5fcd591` abrió el [PR #21](https://github.com/jordin-garcia/proyecto-prueba/pull/21) en `proyecto-prueba`.
+
+- El despachador nuevo, por `pull_request`, admitió la plantilla y dejó el PR esperando a una persona ([run](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/47940860565)).
+- El de `main`, por `workflow_run`, lo dejó en `failure` ([run](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/47941263913)), como se esperaba.
+- La aprobación de la persona operadora corrió el nuevo por `pull_request_review` y lo pasó a `success` ([run](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/47959815576)).
+- Se fusionó **sin ventana de `enforce_admins`** (`c282da6`).
+
+Así quedan verificados en vivo `pull_request` en un PR de la misma rama, que `pull_request_review` sigue funcionando y la regla nueva de la puerta. El [PR #22](https://github.com/jordin-garcia/proyecto-prueba/pull/22), de la Tarea 18c, repitió lo mismo.
+
+El `post-merge` de un PR de tarea por `pull_request` se verificó con el [PR #23](https://github.com/jordin-garcia/proyecto-prueba/pull/23) del issue #20. Lo fusionó la fusión automática al aprobarlo la persona operadora (`1c5b751`). El cierre corrió por `pull_request` ([run](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/47992831591)): `post-merge` pasó la #20 a `factory:hecha` y la cerró, y `registrar` dejó su entrada.
+
+Sigue sin verificar el caso de Dependabot.
 
 ## Reconciliar al encender la factory (Tarea 18c, 2026-12-07)
 
@@ -637,7 +783,21 @@ Quedan como riesgo aceptado la aprobación tumbada de un PR del despachador y el
 
 3209 tests en Windows. Las mutaciones se hicieron sobre una copia, con un control sin mutar que pasa: murieron las 42, sobre `interruptor.ts`, `interruptor-io.ts`, los `if` del despachador y la plantilla. Los arreglos de la revisión no han tenido otra pasada.
 
-No quedan restos en GitHub: no se ha lanzado nada ni cambiado ninguna variable. La copia local de las mutaciones se borra al acabar.
+La copia local de las mutaciones se borra al acabar.
+
+**Verificación en vivo (2026-12-08).** El [PR #22](https://github.com/jordin-garcia/proyecto-prueba/pull/22) llevó `workflow_dispatch` a `proyecto-prueba` igual que el #21: lo aprobó la persona operadora y se fusionó sin ventana (`0d2b0b3`). Después, `encender --proyecto proyecto-prueba`, sin `GH_TOKEN` y con la sesión de `gh` de la persona operadora, el camino que no tiene test:
+
+- puso `FACTORY_ACTIVA=true`, que ya lo estaba;
+- recibió la URL del run, así que con `return_run_details` la API sí devuelve `html_url`;
+- el run ([47982691558](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/47982691558)) solo corrió `reconciliar`, que reanudó el issue #20. Así se cerró el Paso 7 de la Tarea 18.
+
+Octokit avisó de que ese endpoint de `dispatches` tiene la retirada prevista para el 10 de marzo de 2028.
+
+No se probaron en vivo:
+- el 422 antes de fusionar el PR del despachador;
+- `apagar`;
+- el flujo desactivado;
+- el camino con `GH_TOKEN`.
 
 ## Restos de los experimentos
 
@@ -655,5 +815,7 @@ Estado tras la limpieza del 2026-11-26:
 Tarea 16: no quedan restos en GitHub. Los experimentos de `factory-sandbox` están borrados, salvo su PR #5, que se conserva como evidencia. La rama del PR #14 se borró a mano, y las de los PR #13, #15 y #5 de `proyecto-prueba`, al fusionarse.
 
 Tarea 17: no quedan restos en GitHub. Las ramas de los PR #16 y #11 de `proyecto-prueba` se borraron al fusionarse. Los restos locales (la copia de las mutaciones y el clon temporal de `proyecto-prueba` con el que se resolvió el conflicto del #11) se borran con la confirmación de la persona operadora.
+
+Tareas 18, 18b y 18c: las ramas de los PR #18, #19, #21 y #22 de `proyecto-prueba` se borraron al fusionarse. El [issue #20](https://github.com/jordin-garcia/proyecto-prueba/issues/20) del Paso 7 sigue su curso como tarea normal: su PR lo revisa la persona operadora, y al acabar se cierra. Los restos locales se borran con la confirmación de la persona operadora: las copias de las mutaciones, el worktree del arreglo de la Tarea 17, el clon temporal de `proyecto-prueba` del arreglo de `minimatch` y los worktrees de las sesiones de las Tareas 18b y 18c.
 
 Ya estaban limpios: los artefactos, las ramas `experimento/b2-*`, la rama `experimento/reutilizable` de la factory, la protección y `allow_auto_merge` del sandbox.
