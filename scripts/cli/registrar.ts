@@ -1,4 +1,4 @@
-// Guarda un resumen de ejecución en la rama factory-datos del repositorio de producto, y lo añade al índice.
+// Guarda un resumen de ejecución en la rama factory-datos del repositorio de producto, lo añade al índice y recalcula las métricas.
 // Lo lanzan los trabajos de publicación del despachador con el token de la aplicación en GH_TOKEN.
 // Cada intento parte de un clon nuevo de solo esa rama. Si otra ejecución sube antes, se vuelve a traer
 // la rama y se reaplica la entrada, hasta 5 veces.
@@ -13,6 +13,7 @@ import {
 } from '../lib/registro.js';
 import type { ResumenEjecucion } from '../lib/tipos.js';
 import { entornoGit, git } from './git-io.js';
+import { escribirMetricas } from './metricas.js';
 
 const INTENTOS = 5;
 const ESQUEMA = new URL('../../esquemas/resumen-ejecucion.schema.json', import.meta.url);
@@ -55,6 +56,8 @@ function intentar(resumen: ResumenEjecucion, ruta: string, url: string, entorno:
     mkdirSync(dirname(join(dir, ruta)), { recursive: true });
     writeFileSync(join(dir, ruta), `${JSON.stringify(resumen, null, 2)}\n`);
     writeFileSync(rutaIndice, `${JSON.stringify(nuevo, null, 2)}\n`);
+    // En el mismo commit: las métricas siempre corresponden al índice que las acompaña.
+    escribirMetricas(dir, nuevo);
     git(['add', '-A'], dir, entorno);
     git(['commit', '-q', '-m', `datos: ${ruta}`], dir, entorno);
     try {
