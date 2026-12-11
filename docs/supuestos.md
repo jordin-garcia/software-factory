@@ -802,6 +802,73 @@ No se probaron en vivo:
 - el flujo desactivado;
 - el camino con `GH_TOKEN`.
 
+## Métricas y criterio de aprobación delegada (Tarea 19, 2026-12-10)
+
+`scripts/lib/metricas.ts` calcula las métricas del proyecto y si se cumple el criterio de la sección 6.4 de la spec, sobre el índice de la rama de datos. `registrar.ts` escribe el resultado en `ejecuciones/metricas.json`, en el mismo commit que la entrada nueva. Solo se calcula: no activa nada, y `FACTORY_APROBACION_DELEGADA` sigue en `false`.
+
+**El plan frente al código.** Los nombres del plan coinciden con lo que se registra hoy:
+
+- La puerta registra `rol: 'puerta'` con `datos: { riesgo, via, cambiosPedidosPor }`.
+- El verificador registra `rol: 'verificador'` con `datos: { sana, motivos }`, y deja `estadoResultante` en `factory:hecha` o `factory:bloqueada`.
+- El revisor registra `datos: { veredicto, ronda, revisorExterno }`, que las métricas no usan.
+
+El índice real de `proyecto-prueba` tenía 23 entradas, y la puerta escribe varias por tarea: la #9 tenía seis.
+
+**Decisiones de la persona operadora.** El plan no las fijaba:
+
+- **Tarea terminada:** tiene una entrada del verificador con `sana` en `true` o `false`, es decir, se fusionó y alguien miró main. Una tarea que una persona da por hecha sin verificar registra `sana: null` y no cuenta: no hay dato de si hubo problemas tras el merge.
+- **Riesgo:** una tarea es de riesgo bajo solo si todas sus entradas de la puerta dicen `bajo`. Si alguna vez se vio de riesgo alto, no cuenta. Sin entradas de la puerta tampoco cuenta.
+- **Rondas:** son las veces que el implementador terminó (`resultado: 'termino'`). Una tarea limpia da 1, y cada petición de cambios suma 1, sea del revisor o de una persona.
+- **Dónde se escribe:** en el commit de `registrar.ts`, no en un paso aparte. No hay un segundo push que pueda chocar con otro, y el YAML y los permisos no cambian. `scripts/cli/metricas.ts` solo escribe el archivo.
+
+**Decisiones del implementador:**
+
+- Solo cuentan las entradas con `tipo: 'tarea'`. Las pausas por cupo cuentan todas las ejecuciones, también las de especificación.
+- `tareasHechas` y `tareasBloqueadas` miran el último estado que registró la factory, el de la última entrada de la tarea en el índice.
+- El costo y los turnos se suman por tarea, con el costo desconocido como cero, y se promedian sobre las tareas hechas. El costo se redondea a 4 decimales y las demás medias a 2.
+- Una tarea cuenta como aprobada sin cambios si la última entrada de la puerta tiene `via: 'humana'` y ninguna tiene `cambiosPedidosPor` distinto de `null`. Basta con mirar la última, porque la puerta solo registra una entrada sin vía cuando alguien pidió cambios. Que esté hecha no se exige: una tarea con problemas tras el merge ya impide cumplir el criterio.
+- El porcentaje se redondea hacia abajo a un decimal, para no mostrar un 90 que no llega. `cumple` compara con enteros.
+- `metricas.json` lleva `{ metricas, criterio }`. `criterio` incluye los umbrales (`minimoTareas`, `minimoPorcentaje`) y no lleva fecha: la da el commit.
+
+**Límites que se aceptan:**
+
+- **Los cambios de etiqueta a mano no dejan entrada.** Si el verificador bloquea una tarea y una persona la da por hecha, como sugiere su aviso, las métricas la siguen contando como bloqueada. Su costo, turnos y rondas quedan fuera de las medias. El criterio no cambia: sigue contando el problema.
+- **El verificador puede perder `sana`.** Si falla después de decidir (por ejemplo, al cerrar el issue o al liberar la siguiente tarea), `conResumen` registra los datos por defecto, `sana: null`, y al relanzarlo toma el camino de una tarea ya hecha. Esa tarea no cuenta nunca para el criterio. Casi siempre eso lo deja más corto, del lado seguro. El caso contrario es raro y subiría el porcentaje: el verificador ve main rota, una persona da la tarea por hecha mientras tanto y `liberarHecha` falla. Se arreglaría en el verificador, no aquí.
+- **`cumple` irá bajando una vez activada la delegación.** Las tareas de riesgo bajo aprobadas por la vía delegada no cuentan como aprobadas por una persona. El criterio sirve para decidir si se activa, no para vigilarla después.
+- **«Aprobadas por la persona operadora»** es, en los datos, «aprobadas por una persona de `aprobadoras.txt`». La puerta no guarda quién aprobó.
+- **`metricas.json` solo se reescribe al entrar una entrada nueva.** En una rama de datos que ya existe, no aparece hasta la siguiente. Si cambia la fórmula, el archivo seguirá con la anterior hasta entonces.
+
+**Tests, mutaciones y revisión:**
+
+- **Tests:** 36 en `tests/metricas.test.ts`, entre ellos los 7 del plan. Los del plan van con `tipo: 'tarea'` en el ayudante, y algunos con `toEqual` en lugar de `toMatchObject`. En total hay 3247 tests en Windows, y `npm run tipos` pasa.
+- **Mutaciones:** se hicieron sobre una copia de `metricas.ts`, en tres grupos con un control sin mutar que pasa. Fueron 39, sobre los umbrales y el criterio, el riesgo, la vía, los cambios, la verificación y las métricas.
+  - En la primera pasada sobrevivieron 7. Una quedaba sin probar por un test mal planteado: el de «la última vía» mezclaba dos tareas cuyos efectos se compensaban.
+  - Otras tres no tenían un caso que las distinguiera: redondear en lugar de truncar el porcentaje, contar como problema un `sana` que no es `false`, y contar como hecha una tarea que lo fue alguna vez.
+  - Las otras tres eran equivalentes con datos reales: la vía de la primera entrada, `!== 'delegada'` en lugar de `=== 'humana'` y `!== 'alto'` en lugar de `=== 'bajo'`. Se añadieron tests de entradas raras (sin vía, con un riesgo desconocido) y la vía se simplificó a la última entrada de la puerta.
+  - En la segunda pasada no sobrevivió ninguna. `registrar.ts` y `scripts/cli/metricas.ts` no se mutaron: se verificaron en vivo.
+- **Revisión:** una revisión con contexto limpio, en solo lectura, no encontró nada grave. Sus avisos son los límites de arriba. Además, un test no probaba lo que decía su nombre, y se renombró. Los arreglos de la revisión no han tenido otra pasada de mutaciones.
+
+**Verificación en vivo (2026-12-10):**
+
+- El CI de `87c016c` ([run](https://github.com/jordin-garcia/software-factory/actions/runs/48702697233)) pasó `verificar` y `plantilla`.
+- `actualizar-despachador` ([run](https://github.com/jordin-garcia/software-factory/actions/runs/48705037428)) abrió el [PR #24](https://github.com/jordin-garcia/proyecto-prueba/pull/24) en `proyecto-prueba`, que solo cambia el commit fijado. Lo aprobó y fusionó la persona operadora, sin ventana (`bc26ee5`).
+
+`encender` no sirve para provocar un `registrar`. La reconciliación solo registra cuando verifica un PR fusionado, y solo en tareas que llevan más de 6 horas paradas. Las formas sin cupo (forzar etiquetas o abrir una tarea a mano) habrían metido datos falsos en el índice. Por eso se abrió una tarea pequeña, el [issue #25](https://github.com/jordin-garcia/proyecto-prueba/issues/25), con `factory:implementar`:
+
+- El implementador ([run](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/48706747928)) gastó 5 turnos, con un costo estimado de 0,06 USD. No cambió nada: `index.html` ya tenía `lang="es"`, y la tarea se había elegido sin comprobarlo. La factory la pasó a `factory:bloqueada` («el agente no cambió nada»), como debe.
+- Su `registrar` subió en un solo commit de `factory-datos` (`19529d8`) la entrada, `indice.json` y `metricas.json`.
+- `metricas.json` coincide byte a byte con lo que calcula el código local sobre ese mismo índice de 24 entradas:
+  - 3 tareas hechas (#9, #10 y #20) y 2 bloqueadas (#6 y #25);
+  - 1 ronda, 0,2257 USD y 18,33 turnos por tarea, sin pausas por cupo ni problemas tras el merge;
+  - para el criterio, 3 tareas de riesgo bajo, las 3 aprobadas sin cambios (100%), y `cumple: false` porque faltan 17.
+
+No se verificó en vivo:
+
+- la escritura cuando otra ejecución sube antes (el reintento ya existía y no cambia);
+- una tarea con cambios pedidos por una persona, de riesgo alto o con problemas tras el merge. Esos casos solo están en los tests.
+
+Los permisos no cambian: el trabajo `registrar` sigue con `contents: write` y nada más.
+
 ## Restos de los experimentos
 
 Estado tras la limpieza del 2026-11-26:
@@ -822,3 +889,5 @@ Tarea 17: no quedan restos en GitHub. Las ramas de los PR #16 y #11 de `proyecto
 Tareas 18, 18b y 18c: las ramas de los PR #18, #19, #21 y #22 de `proyecto-prueba` se borraron al fusionarse. El [issue #20](https://github.com/jordin-garcia/proyecto-prueba/issues/20) del Paso 7 sigue su curso como tarea normal: su PR lo revisa la persona operadora, y al acabar se cierra. Los restos locales se borran con la confirmación de la persona operadora: las copias de las mutaciones, el worktree del arreglo de la Tarea 17, el clon temporal de `proyecto-prueba` del arreglo de `minimatch` y los worktrees de las sesiones de las Tareas 18b y 18c.
 
 Ya estaban limpios: los artefactos, las ramas `experimento/b2-*`, la rama `experimento/reutilizable` de la factory, la protección y `allow_auto_merge` del sandbox.
+
+Tarea 19: la rama del PR #24 de `proyecto-prueba` se borró al fusionarse. El [issue #25](https://github.com/jordin-garcia/proyecto-prueba/issues/25) quedó bloqueado porque ya estaba cumplido; se cierra con la confirmación de la persona operadora. Su entrada sigue en el índice: es un dato real. La copia de las mutaciones ya se borró, después de quitar su enlace a `node_modules`.
