@@ -28,7 +28,8 @@ Fuera de Actions, en la máquina de la persona operadora:
 Referencias adelantadas, aún sin crear:
 
 - `FACTORY_TABLERO`: número del proyecto (tablero). Se fija en la Tarea 8. Mientras esté vacía, `tablero.yml` no hace nada.
-- `FACTORY_APROBACION_DELEGADA`: `false` al inicio. Se fija en cada repo de producto en la Tarea 7.
+
+`FACTORY_APROBACION_DELEGADA` es una variable de cada repo de producto, que la Tarea 7 crea con `false`. Solo la activa el valor exacto `true`; cualquier otro la deja desactivada. Cómo y cuándo activarla está en [operacion.md](operacion.md#aprobación-delegada).
 
 ## Cómo crear cada credencial
 

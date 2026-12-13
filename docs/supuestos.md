@@ -734,7 +734,9 @@ El `post-merge` de un PR de tarea por `pull_request` se verificó con el [PR #23
 Siguen sin verificar:
 
 - El caso de Dependabot.
-- Que `synchronize` por `pull_request` lance la puerta en un PR de tarea. El PR #23 tuvo un solo commit (`b6b5cdb`) y no hubo ningún `synchronize`. Con `pull_request_target` sí se vio, en el Step 7 de la Tarea 16 (PR #5). Por `pull_request` solo se han visto en vivo `opened`, el cierre y la revisión.
+- Que `synchronize` por `pull_request` lance la puerta en un PR de tarea. El PR #23 tuvo un solo commit (`b6b5cdb`) y no hubo ningún `synchronize`. Con `pull_request_target` sí se vio, en el Step 7 de la Tarea 16 (PR #5).
+
+Verificado después, en la Tarea 20: al poner al día el [PR #37](https://github.com/jordin-garcia/proyecto-prueba/pull/37), el `synchronize` lanzó la puerta por `pull_request` ([run](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/49062496657), [pruebas-fase-2.md](pruebas-fase-2.md#cierre-de-la-35)).
 
 ## Reconciliar al encender la factory (Tarea 18c, 2026-12-07)
 
@@ -891,3 +893,5 @@ Tareas 18, 18b y 18c: las ramas de los PR #18, #19, #21 y #22 de `proyecto-prueb
 Ya estaban limpios: los artefactos, las ramas `experimento/b2-*`, la rama `experimento/reutilizable` de la factory, la protección y `allow_auto_merge` del sandbox.
 
 Tarea 19: la rama del PR #24 de `proyecto-prueba` se borró al fusionarse. El [issue #25](https://github.com/jordin-garcia/proyecto-prueba/issues/25) quedó bloqueado porque ya estaba cumplido; se cierra con la confirmación de la persona operadora. Su entrada sigue en el índice: es un dato real. La copia de las mutaciones ya se borró, después de quitar su enlace a `node_modules`.
+
+Tarea 20: no quedan restos en GitHub. Los issues #26, #27, #28, #31, #32, #34 y #35 de `proyecto-prueba` están cerrados como hechos y las ramas de sus PR se borraron al fusionarse. No hubo forks ni cuentas de prueba. El detalle está en [pruebas-fase-2.md](pruebas-fase-2.md#restos).
