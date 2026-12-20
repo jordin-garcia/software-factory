@@ -1210,16 +1210,16 @@ test('el costo por tarea es la media de las tareas hechas', () =>
 - Create: `docs/operacion.md`, `docs/pruebas-fase-2.md`
 - Modify: `README.md`
 
-- [ ] **Step 1:** En `proyecto-prueba`, escribir una especificación nueva de dos tareas pequeñas y ponerle `factory:lista`. Intervenir solo para aprobar el plan y aprobar cada PR. Expected: la especificación llega a `factory:hecha` y la página publicada muestra los cambios. Anotar en `docs/pruebas-fase-2.md` el tiempo, el costo estimado y cualquier intervención adicional.
-- [ ] **Step 2:** Rechazar un plan: comentar una corrección y volver a poner `factory:lista`. Expected: el plan nuevo la recoge.
-- [ ] **Step 3:** Pedir cambios en un PR como persona. Expected: la tarea vuelve al implementador y esa ronda no cuenta para el máximo.
-- [ ] **Step 4:** Desde una cuenta sin permisos, abrir un issue y comentar en otro. Expected: no arranca ningún trabajo de agente.
-- [ ] **Step 5:** Desde un fork, abrir un PR. Expected: se ejecuta `ci` sin secretos y ningún trabajo de la factory.
-- [ ] **Step 6:** Revisar los registros públicos de tres ejecuciones. Expected: ningún secreto, ninguna variable de entorno y ninguna salida completa del agente.
-- [ ] **Step 7:** Activar la aprobación delegada en `proyecto-prueba` con la variable `FACTORY_APROBACION_DELEGADA`. Pasar una tarea de riesgo bajo y otra que toque `package.json`. Expected: la primera se fusiona sola; la segunda espera a una persona. Volver a desactivarla.
-- [ ] **Step 8:** Escribir `docs/operacion.md`: cómo escribir una especificación, qué significa cada etiqueta y qué hacer en `factory:bloqueada`, cómo pausar la factory y cambiar el horario, cómo añadir una persona colaboradora, cómo cambiar el revisor externo, cómo rotar cada secreto y cómo leer las métricas.
-- [ ] **Step 9:** Actualizar `README.md` con qué es la factory, el enlace a la spec, a este plan y a la operación.
-- [ ] **Step 10:** Commit `docs: operación y pruebas de la fase 2`.
+- [x] **Step 1:** En `proyecto-prueba`, escribir una especificación nueva de dos tareas pequeñas y ponerle `factory:lista`. Intervenir solo para aprobar el plan y aprobar cada PR. Expected: la especificación llega a `factory:hecha` y la página publicada muestra los cambios. Anotar en `docs/pruebas-fase-2.md` el tiempo, el costo estimado y cualquier intervención adicional.
+- [x] **Step 2:** Rechazar un plan: comentar una corrección y volver a poner `factory:lista`. Expected: el plan nuevo la recoge.
+- [x] **Step 3:** Pedir cambios en un PR como persona. Expected: la tarea vuelve al implementador y esa ronda no cuenta para el máximo.
+- [x] **Step 4:** Desde una cuenta sin permisos, abrir un issue y comentar en otro. Expected: no arranca ningún trabajo de agente. Hecho solo por tests: no había una segunda cuenta (ver `docs/pruebas-fase-2.md`).
+- [x] **Step 5:** Desde un fork, abrir un PR. Expected: se ejecuta `ci` sin secretos y ningún trabajo de la factory. Hecho solo por tests: no había una segunda cuenta (ver `docs/pruebas-fase-2.md`).
+- [x] **Step 6:** Revisar los registros públicos de tres ejecuciones. Expected: ningún secreto, ninguna variable de entorno y ninguna salida completa del agente.
+- [x] **Step 7:** Activar la aprobación delegada en `proyecto-prueba` con la variable `FACTORY_APROBACION_DELEGADA`. Pasar una tarea de riesgo bajo y otra que toque `package.json`. Expected: la primera se fusiona sola; la segunda espera a una persona. Volver a desactivarla.
+- [x] **Step 8:** Escribir `docs/operacion.md`: cómo escribir una especificación, qué significa cada etiqueta y qué hacer en `factory:bloqueada`, cómo pausar la factory y cambiar el horario, cómo añadir una persona colaboradora, cómo cambiar el revisor externo, cómo rotar cada secreto y cómo leer las métricas.
+- [x] **Step 9:** Actualizar `README.md` con qué es la factory, el enlace a la spec, a este plan y a la operación.
+- [x] **Step 10:** Commit `docs: operación y pruebas de la fase 2`.
 
 **Fin de la fase 2.** Criterio: los Steps 1 a 7 de la tarea 20.
 
