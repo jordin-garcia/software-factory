@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { parse } from 'yaml';
@@ -15,6 +15,7 @@ const factoryYml = (sha: string) => `jobs:\n  despachar:\n    uses: x/y/.github/
 /** La plantilla en el commit que se fija: no es la de main de la factory, y escucha otro evento. */
 const PLANTILLA = 'on:\n  pull_request:\njobs:\n  despachar:\n    uses: __PROPIETARIO__/__REPO_FACTORY__/.github/workflows/despachador.yml@__SHA_FACTORY__\n    with:\n      version_factory: __SHA_FACTORY__\n';
 const NUEVA = plantillaFactoryYml(PLANTILLA, factoryYml(VIEJO), NUEVO);
+const REGISTRADO = { nombre: 'proyecto-prueba', repo: 'jordin-garcia/proyecto-prueba', descripcion: 'Proyecto de prueba de la factory', plantilla: 'web-estatica', creado: '2026-11-27T02:48:19.559Z' };
 
 let dir = '';
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'despachador-')); });
@@ -25,9 +26,12 @@ interface Peticion { peticion: string; consulta: string; token: string; cuerpo: 
 function lanzar(p: { contenido?: string; plantilla?: string; abiertos?: unknown[]; comparacion?: string; entorno?: Record<string, string | undefined> } = {}) {
   const estado = join(dir, 'estado.json');
   writeFileSync(estado, JSON.stringify({ contenido: p.contenido ?? factoryYml(VIEJO), plantilla: p.plantilla ?? PLANTILLA, abiertos: p.abiertos, comparacion: p.comparacion }));
+  // Un registro propio, en su carpeta: el proyectos.json real crece con cada proyecto que se crea.
+  writeFileSync(join(dir, 'proyectos.json'), JSON.stringify([REGISTRADO]));
   const r = spawnSync(process.execPath, [
-    '--import', 'tsx', '--import', pathToFileURL('tests/fixtures/github-despachador.mjs').href, 'scripts/cli/actualizar-despachador.ts', '--sha', NUEVO,
-  ], { encoding: 'utf8', timeout: 60_000, env: { ...process.env, FALSO_ESTADO: estado, GH_TOKEN: 'ADMIN', GH_TOKEN_APP: 'APLICACION', GITHUB_REPOSITORY: 'a/software-factory', ...p.entorno } });
+    '--import', import.meta.resolve('tsx'), '--import', pathToFileURL(resolve('tests/fixtures/github-despachador.mjs')).href,
+    resolve('scripts/cli/actualizar-despachador.ts'), '--sha', NUEVO,
+  ], { cwd: dir, encoding: 'utf8', timeout: 60_000, env: { ...process.env, FALSO_ESTADO: estado, GH_TOKEN: 'ADMIN', GH_TOKEN_APP: 'APLICACION', GITHUB_REPOSITORY: 'a/software-factory', ...p.entorno } });
   const { peticiones } = JSON.parse(readFileSync(estado, 'utf8')) as { peticiones?: Peticion[] };
   return { codigo: r.status, salida: r.stdout + r.stderr, peticiones: peticiones ?? [], escrituras: (peticiones ?? []).filter(x => !x.peticion.startsWith('GET ')) };
 }
