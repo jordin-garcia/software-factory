@@ -308,15 +308,15 @@ El revisor externo es consultivo: sus comentarios llegan al revisor de Claude, q
 Cada proyecto fija el despachador a un commit de la factory en su `factory.yml`. Para llevarle un commit nuevo de `main`:
 
 ```
-gh workflow run actualizar-despachador.yml -R jordin-garcia/software-factory -f sha=<commit>
+gh workflow run actualizar-despachador.yml -R jordin-garcia/software-factory -f sha=<commit completo>
 ```
 
-`sha` es opcional: vacío, usa el último commit de `main`.
+`sha` es opcional: vacío, usa el último commit de `main`. Si lo das, tiene que ser el SHA completo, de 40 caracteres en minúsculas: con uno abreviado, como `b627cbb`, el flujo falla. Sácalo con `git rev-parse <commit>`.
 
 Si responde HTTP 500, con la API:
 
 ```
-gh api -X POST repos/jordin-garcia/software-factory/actions/workflows/actualizar-despachador.yml/dispatches -f ref=main -f "inputs[sha]=<commit>"
+gh api -X POST repos/jordin-garcia/software-factory/actions/workflows/actualizar-despachador.yml/dispatches -f ref=main -f "inputs[sha]=<commit completo>"
 ```
 
 Abre en cada proyecto de `proyectos.json` un PR `factory/despachador-<7 primeros caracteres del commit>` que escribe la plantilla de `factory.yml` de ese commit. Toca `.github/**`, así que lo aprueba una persona; la puerta lo atiende aunque no sea una tarea. No tiene fusión automática: cuando la puerta publique `success`, fusiónalo tú con `gh pr merge <pr> -R $R --squash`. No necesita la salida de emergencia. Revisa el diff: reescribe cualquier cambio a mano en el `factory.yml` del proyecto.
@@ -325,7 +325,7 @@ Abre en cada proyecto de `proyectos.json` un PR `factory/despachador-<7 primeros
 
 ## Actualizar Claude Code
 
-`actualizar-claude-code.yml` corre cada lunes (y a mano). Si hay una versión más nueva que `VERSION_CLAUDE_CODE`, la instala, pasa los tests y una prueba mínima en el sandbox, y abre en la factory el PR `factory/claude-code-<versión>`, que solo cambia esa constante. Si falla la instalación, los tests o la prueba, abre un issue con el paso que falló.
+`actualizar-claude-code.yml` corre cada lunes (y a mano). Si hay una versión más nueva que `VERSION_CLAUDE_CODE`, la instala, pasa los tests y una prueba mínima en el sandbox, y abre en la factory el PR `factory/claude-code-<versión>`, que solo cambia esa constante. Si falla la instalación, los tests o la prueba, abre un issue con el paso que falló. Al abrir o actualizar un PR, cierra sin fusionar los que abrió la aplicación para versiones anteriores y borra sus ramas.
 
 Para aceptarla: revisa el PR, fusiónalo y lleva el commit a los proyectos con `actualizar-despachador`. Hasta entonces, cada proyecto sigue con la versión de su commit fijado.
 

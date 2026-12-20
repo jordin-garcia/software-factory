@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       sha:
-        description: Commit de main de la factory (vacío = el último)
+        description: SHA completo (40 caracteres) de un commit de main de la factory (vacío = el último)
         required: false
         type: string
 
