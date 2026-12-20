@@ -19,6 +19,7 @@ Este repositorio contiene las herramientas, los flujos y la plantilla de proyect
 - [Identidades y secretos](docs/identidades.md)
 - [Supuestos, decisiones y verificaciones](docs/supuestos.md)
 - [Pruebas de la fase 2](docs/pruebas-fase-2.md)
+- [Pruebas de la fase 3: el panel](docs/pruebas-fase-3.md)
 - [Guía para agentes y personas que trabajan en este repositorio](AGENTS.md)
 
 ## Comandos
