@@ -1,5 +1,12 @@
 [
   {
+    "nombre": "panel",
+    "repo": "jordin-garcia/panel",
+    "descripcion": "Planta de la factory: cómo avanzan las tareas de cada proyecto, qué agentes trabajan y cuánto cuestan",
+    "plantilla": "web-estatica",
+    "creado": "2026-12-20T03:56:06.833Z"
+  },
+  {
     "nombre": "proyecto-prueba",
     "repo": "jordin-garcia/proyecto-prueba",
     "descripcion": "Proyecto de prueba de la factory",
