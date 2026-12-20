@@ -71,6 +71,7 @@ jobs:
           permission-pull-requests: write
       - env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
+          FACTORY_APP_LOGIN: ${{ vars.FACTORY_APP_LOGIN }}
           VERSION: ${{ needs.probar.outputs.version }}
           INSTALAR: ${{ needs.probar.outputs.instalar }}
           TESTS: ${{ needs.probar.outputs.tests }}

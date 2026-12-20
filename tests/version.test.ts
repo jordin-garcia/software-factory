@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { VERSION_CLAUDE_CODE } from '../scripts/lib/roles.js';
-import { cambiarVersion, decidirActualizacion, pasoFallido } from '../scripts/lib/version.js';
+import { cambiarVersion, decidirActualizacion, pasoFallido, prsSustituidos } from '../scripts/lib/version.js';
 
 describe('decidirActualizacion', () => {
   test.each([
@@ -42,4 +42,37 @@ describe('pasoFallido', () => {
     expect(pasoFallido([['instalar', 'success'], ['tests', 'failure'], ['prueba', 'skipped']])).toBe('tests'));
 
   test('un paso sin resultado cuenta como fallido', () => expect(pasoFallido([['instalar', '']])).toBe('instalar'));
+});
+
+describe('prsSustituidos', () => {
+  const APP = 'factory[bot]';
+  const pr = (numero: number, rama: string, autor = APP) => ({ numero, rama, autor });
+
+  test('da los PR de la aplicación para versiones anteriores a la propuesta', () =>
+    expect(prsSustituidos([
+      pr(1, 'factory/claude-code-2.1.337'),
+      pr(2, 'factory/claude-code-2.1.347'),
+      pr(3, 'factory/claude-code-2.1.353'),
+    ], '2.1.353', APP)).toEqual([1, 2]));
+
+  test('compara versiones como números, no como texto', () =>
+    expect(prsSustituidos([pr(1, 'factory/claude-code-2.1.99'), pr(2, 'factory/claude-code-2.2.0')], '2.10.0', APP))
+      .toEqual([1, 2]));
+
+  test('no da el de la versión propuesta ni los de versiones más nuevas', () =>
+    expect(prsSustituidos([pr(1, 'factory/claude-code-2.1.353'), pr(2, 'factory/claude-code-2.1.360')], '2.1.353', APP))
+      .toEqual([]));
+
+  test('no da los PR de otras personas, aunque la rama tenga ese nombre', () =>
+    expect(prsSustituidos([pr(1, 'factory/claude-code-2.1.337', 'una-persona')], '2.1.353', APP)).toEqual([]));
+
+  test.each(['factory/despachador-b627cbb', 'factory/claude-code-2.1', 'factory/claude-code-2.1.337-beta', 'otra/claude-code-2.1.337'])(
+    'no da un PR cuya rama no es de una versión (%s)', rama =>
+      expect(prsSustituidos([pr(1, rama)], '2.1.353', APP)).toEqual([]));
+
+  test('sin login de la aplicación no da ninguno', () =>
+    expect(prsSustituidos([pr(1, 'factory/claude-code-2.1.337', '')], '2.1.353', '')).toEqual([]));
+
+  test('lanza si la versión propuesta no vale', () =>
+    expect(() => prsSustituidos([], '2.1', APP)).toThrow(/versión/));
 });

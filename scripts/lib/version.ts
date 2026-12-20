@@ -29,3 +29,20 @@ export function cambiarVersion(contenido: string, version: string): string {
 export function pasoFallido(pasos: [nombre: string, resultado: string][]): string | null {
   return pasos.find(([, r]) => r !== 'success')?.[0] ?? null;
 }
+
+export interface PrVersion { numero: number; rama: string; autor: string }
+
+const RAMA_VERSION = /^factory\/claude-code-(\d+\.\d+\.\d+)$/;
+
+/**
+ * Los PR abiertos que la aplicación propuso para una versión anterior a `version`: el PR nuevo los sustituye.
+ * No toca los de otras personas ni los de versiones iguales o más nuevas.
+ */
+export function prsSustituidos(prs: PrVersion[], version: string, appLogin: string): number[] {
+  partes(version);
+  if (appLogin === '') return [];
+  return prs.filter(p => {
+    const v = RAMA_VERSION.exec(p.rama)?.[1];
+    return p.autor === appLogin && v !== undefined && decidirActualizacion(v, version);
+  }).map(p => p.numero);
+}
