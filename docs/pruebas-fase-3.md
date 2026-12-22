@@ -2,7 +2,7 @@
 
 La fase 3 es el primer producto que construye la factory sin código escrito a mano: [`panel`](https://github.com/jordin-garcia/panel), un sitio estático publicado en https://jordin-garcia.github.io/panel/. El criterio de la fase es que el panel esté publicado y muestre sus propias tareas.
 
-Todo pasó el 2026-12-20 y las horas son UTC. Las de fusión y cierre salen de la API (`mergedAt`, `closedAt`). Las de los cambios de etiqueta salen del comentario de transición o de cuando se vio el cambio, consultando cada 20 o 30 s. El costo es la estimación de Claude Code (`total_cost_usd`) que guarda el índice de `factory-datos`: con la suscripción no se paga por uso. El cupo es la utilización de las ventanas de Claude al empezar cada rol, y la contamina el uso interactivo de la misma cuenta.
+La primera especificación pasó entera el 2026-12-20; la segunda, «En vivo», el 2026-12-22, y está [al final](#especificación-2-en-vivo). Las horas son UTC. Las de fusión y cierre salen de la API (`mergedAt`, `closedAt`). Las de los cambios de etiqueta salen del comentario de transición o de cuando se vio el cambio, consultando cada 20 o 30 s. El costo es la estimación de Claude Code (`total_cost_usd`) que guarda el índice de `factory-datos`: con la suscripción no se paga por uso. El cupo es la utilización de las ventanas de Claude al empezar cada rol, y la contamina el uso interactivo de la misma cuenta.
 
 Intervenciones: solo se anotan las que no son aprobar un plan o un PR.
 
@@ -16,8 +16,8 @@ Intervenciones: solo se anotan las que no son aprobar un plan o un PR.
 
 **Alcance.** La persona operadora pidió un panel gráfico y animado que muestre cómo trabaja la factory. Se eligió la dirección «planta» (una línea de montaje) en modo oscuro, a partir de dos maquetas. Para que cada tarea quepa en 400 líneas, sin tocar `.github/`, `.factory/` ni `package.json` y sin dependencias nuevas, el panel se partió en tres especificaciones:
 
-1. **La línea:** estática, solo con datos de raw. Es la que cumple el criterio de la fase y la única que se ha hecho.
-2. **En vivo:** estado real desde la API de issues, agentes activos desde la API de Actions, refresco y animaciones con `prefers-reduced-motion`.
+1. **La línea:** estática, solo con datos de raw. Es la que cumple el criterio de la fase.
+2. **En vivo:** estado real desde la API de issues, agentes activos desde la API de Actions, refresco y animaciones con `prefers-reduced-motion`. Hecha el 2026-12-22.
 3. **Métricas:** gráficas de costo, herramientas y delegación.
 
 El tiempo real (webhooks y servidor) queda para la fase 4.
@@ -89,8 +89,8 @@ En cada tarea, la cadena fue la misma: implementador, revisor, aprobación de la
 
 ## Lo que no se pudo verificar, o se verificó solo en parte
 
-- **Dos criterios de la especificación siguen sin cumplirse:** a 320 px, la fila «Especificaciones en curso» desborda con 6 o más especificaciones, y los números de las fichas no usan la fuente de las cifras. Están anotados para la especificación 2.
-- **El panel muestra estados atrasados.** La especificación #1 sale «en curso» aunque está cerrada, y en `proyecto-prueba` salen #1, #26 y #31 «en curso» y #4 en Aprobar. Es la limitación del índice que se vio antes de empezar. La especificación 2 lee el estado real desde la API.
+- **Dos criterios de la especificación quedaron sin cumplir** (resueltos en la especificación 2, PR #24)**:** a 320 px, la fila «Especificaciones en curso» desborda con 6 o más especificaciones, y los números de las fichas no usan la fuente de las cifras. Están anotados para la especificación 2.
+- **El panel mostraba estados atrasados** (resuelto en la especificación 2)**.** La especificación #1 sale «en curso» aunque está cerrada, y en `proyecto-prueba` salen #1, #26 y #31 «en curso» y #4 en Aprobar. Es la limitación del índice que se vio antes de empezar. La especificación 2 lee el estado real desde la API.
 - **El implementador tuvo `Bash` denegado** de 1 a 3 veces en cada una de sus 10 ejecuciones. Ninguna falló por eso, pero no se ha mirado qué orden intentaba.
 - **Entre 320 y 720 px, la línea vertical se hace muy grande:** a 622 px de ancho, el SVG mide 541 × 1328 px. Funciona, pero es mejor limitar su ancho en la especificación 2.
 - **El e2e de la fila con 8 especificaciones no llegó a `main`:** estaba en el parche bloqueado.
@@ -101,3 +101,59 @@ En cada tarea, la cadena fue la misma: implementador, revisor, aprobación de la
 
 - **En GitHub:** nada de la prueba. `panel` es el producto y se queda. Sus issues #1 a #8 están cerrados como hechos y las ramas de los PR #9 a #15 se borraron al fusionarse. `panel` solo tiene las ramas `main` y `factory-datos`, y `FACTORY_APROBACION_DELEGADA` sigue en `false`.
 - **En local:** las maquetas, los índices descargados y un clon de `panel` para compilar los PR quedaron en la carpeta temporal de la sesión, fuera del repositorio. Los servidores de maquetas y de vista previa ya están parados.
+
+## Especificación 2: en vivo
+
+[Especificación #16](https://github.com/jordin-garcia/panel/issues/16), «la línea en vivo»: estado real desde la API de issues, agentes activos desde la API de Actions, refresco cada 3 minutos y animaciones. El borrador está en [2026-12-21-panel-en-vivo.md](superpowers/specs/2026-12-21-panel-en-vivo.md). Todo pasó el 2026-12-22.
+
+| Hora | Qué pasó |
+|---|---|
+| 02:46:41 | `factory:lista` |
+| 02:50:20 | Plan de 7 tareas, `factory:plan-propuesto`. 25 turnos, 151 s, 0,6835 USD ([planificador](https://github.com/jordin-garcia/panel/actions/runs/50957065302)) |
+| 03:09:53 | La persona operadora aprueba el plan |
+| 06:43:31 | Especificación en `factory:hecha` y cerrada |
+
+| Tarea | PR | Tamaño | Rondas | Fusión | Costo |
+|---|---|---|---|---|---|
+| [#17](https://github.com/jordin-garcia/panel/issues/17) Arreglos de la línea | [#24](https://github.com/jordin-garcia/panel/pull/24) | +105 −21, 6 archivos | 1 | 03:17:54 | 0,6766 USD |
+| [#18](https://github.com/jordin-garcia/panel/issues/18) Lógica del estado real | [#25](https://github.com/jordin-garcia/panel/pull/25) | +203 −8, 4 | 1 | 03:43:16 | 0,4777 USD |
+| [#19](https://github.com/jordin-garcia/panel/issues/19) Lógica de los agentes activos | [#26](https://github.com/jordin-garcia/panel/pull/26) | +174 −0, 2 | 1 | 04:55:31 | 0,3673 USD |
+| [#20](https://github.com/jordin-garcia/panel/issues/20) Lectura en vivo | [#27](https://github.com/jordin-garcia/panel/pull/27) | +257 −15, 9 | 1 | 05:06:13 | 0,9737 USD |
+| [#21](https://github.com/jordin-garcia/panel/issues/21) Refresco y cupo | [#28](https://github.com/jordin-garcia/panel/pull/28) | +318 −26, 6 | 2, por el revisor | 05:22:15 | 1,5934 USD |
+| [#22](https://github.com/jordin-garcia/panel/issues/22) Agentes activos en la línea | [#29](https://github.com/jordin-garcia/panel/pull/29) | +267 −11, 12 | 1 | 05:32:38 | 0,9173 USD |
+| [#23](https://github.com/jordin-garcia/panel/issues/23) Movimiento de las fichas | [#30](https://github.com/jordin-garcia/panel/pull/30) | +263 −16, 11 | 2, por la persona | 06:41:05 | 1,9209 USD |
+
+- **Tiempo:** 3 h 56 min 50 s desde `factory:lista` hasta el cierre, con las esperas a la persona operadora incluidas.
+- **Costo estimado:** 7,6104 USD en 19 ejecuciones con agente: 1 planificación (0,6835), 9 implementaciones (2,7274) y 9 revisiones (4,1995).
+- **Métricas acumuladas de `panel`:** 14 tareas hechas, 0 bloqueadas, 1,29 rondas y 0,9029 USD por tarea, sin problemas tras el merge. Criterio de delegación: 14 tareas de riesgo bajo, 11 aprobadas sin cambios (78,5 %), `cumple: false`.
+
+### Quién revisó
+
+La persona operadora aprobó el plan. Los PR los revisó y aprobó Claude Code desde la cuenta de la persona operadora y por encargo suyo: los #24 a #26 con su visto bueno uno a uno, y los #27 a #30 con un encargo general de aprobar lo que estuviera correcto. La petición de cambios del #30 la autorizó ella.
+
+### Intervenciones adicionales
+
+1. **Comentarios en las tareas #20 a #23** (antes de que empezaran). El límite de 300 líneas de la especificación no había pasado al texto de ninguna tarea. Se añadió a mano en las #20, #21 y #22, con un test más para la #21 y una precisión sobre el fundido en la #23.
+2. **Cambios pedidos en el PR #30** (06:32:50). Al volver a un proyecto ya visitado, las fichas se animaban si los issues llegaban después que el índice, y la especificación pide que no se anime al cambiar de proyecto. El revisor lo había señalado con severidad media, pero aprobó. Se corrigió en una ronda.
+
+### Cómo se comprobó
+
+- **Estado real (#18):** el código del PR, con los datos reales de los dos proyectos, corrigió los cinco issues atrasados: el #1 de `panel` y los #1, #4, #26 y #31 de `proyecto-prueba`.
+- **Agentes activos (#19):** se reprodujo cada 2 s el historial de etiquetas y ejecuciones de los issues #16 a #19 y se comparó con los trabajos que corrieron. Se detectó todo el tiempo de trabajo de cuatro agentes, y 248 de los 304 s del verificador, porque su etiqueta se pone después de que arranque y se quita antes de que acabe.
+- **Interfaz (#20 a #23):** cada PR se compiló en local y se probó en Chromium con la red simulada, y el #20 también con datos reales: errores 500 y 403, respuestas tardías, pestaña oculta, cupo agotado, movimiento reducido, 1280 y 320 px.
+- **Panel publicado** (06:44): «En vivo · leído a las 06:44 UTC», 16 issues en Hecha en `panel` y 14 en `proyecto-prueba`, sin errores ni desbordes.
+
+### Lo que enseñó
+
+- **Una regla de la especificación que no está en la tarea no llega al implementador.** Solo recibe el texto de su tarea y sus comentarios. Los límites de tamaño hay que pedir que se copien en cada tarea.
+- **El margen de 300 líneas funcionó.** Las tareas #21 y #23 tuvieron una segunda ronda y acabaron en 344 y 279 líneas, sin llegar a las 400.
+- **El implementador no siempre ve fallar el test.** En las #18 y #19 reconoció que no lo ejecutó antes de escribir el código, aunque su rol lo exige.
+
+### Lo que queda sin resolver
+
+- Si falla la lectura de los issues, un agente puede seguir marcado «trabajando» hasta la siguiente lectura buena. Con el cupo agotado puede durar hasta una hora.
+- Si el panel se abre en una pestaña oculta, hace igualmente la primera lectura.
+- La animación de una ficha puede cortarse si el índice llega justo después de los issues y trae cambios.
+- El implementador volvió a tener `Bash` denegado, de 1 a 3 veces en 8 de sus 9 ejecuciones. Sigue sin mirarse qué orden intentaba.
+- Las animaciones no se han visto en el panel publicado con un agente trabajando de verdad, solo con datos simulados. Tampoco se ha probado en Firefox ni en Safari.
+- La tercera especificación, la de métricas, está sin escribir.
