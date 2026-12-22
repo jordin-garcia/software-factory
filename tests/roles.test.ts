@@ -60,6 +60,26 @@ describe('ESQUEMAS', () => {
   test('cada rol tiene el suyo', () => expect(new Set(Object.values(ESQUEMAS)).size).toBe(3));
 });
 
+describe('instrucciones', () => {
+  const seccion = (rol: string, titulo: string) =>
+    readFileSync(`roles/${rol}.md`, 'utf8').replaceAll('\r\n', '\n').split(/^## /m).find(s => s.startsWith(`${titulo}\n`)) ?? '';
+
+  // En la especificación #16 de panel, el límite de 300 líneas no llegó a ninguna tarea: el implementador no lee la especificación.
+  test('el planificador copia en cada tarea los límites de la especificación', () => {
+    expect(seccion('planificador', 'Cómo es una buena tarea')).toMatch(/límites y prohibiciones de la especificación.*`descripcion`/);
+    expect(seccion('planificador', 'Cómo trabajas')).toMatch(/cada límite.*en todas las tareas a las que afecta/);
+  });
+
+  test('el implementador respeta un límite de líneas menor si la tarea lo fija', () =>
+    expect(seccion('implementador', 'Límites')).toMatch(/400 líneas.*Si la tarea fija un límite menor, vale el de la tarea/));
+
+  // En las tareas #18 y #19 de panel no vio fallar el test y solo se supo porque lo dijo en el resumen.
+  test('el implementador declara el fallo que vio antes de escribir el código', () => {
+    expect(seccion('implementador', 'Cómo trabajas')).toMatch(/Ejecútalo antes de escribir el código/);
+    expect(seccion('implementador', 'Cómo terminas')).toMatch(/`pruebasEjecutadas`.*la ejecución que falló/);
+  });
+});
+
 describe('construirArgsClaude', () => {
   const base: ConfigRol = { modelo: 'sonnet', maxTurnos: 7, herramientas: ['Read(./**)', 'Bash(npm run *)'], esquema: null };
 
