@@ -2,7 +2,7 @@
 
 La fase 3 es el primer producto que construye la factory sin código escrito a mano: [`panel`](https://github.com/jordin-garcia/panel), un sitio estático publicado en https://jordin-garcia.github.io/panel/. El criterio de la fase es que el panel esté publicado y muestre sus propias tareas.
 
-La primera especificación pasó entera el 2026-12-20; la segunda, «En vivo», el 2026-12-22, y está [al final](#especificación-2-en-vivo). Las horas son UTC. Las de fusión y cierre salen de la API (`mergedAt`, `closedAt`). Las de los cambios de etiqueta salen del comentario de transición o de cuando se vio el cambio, consultando cada 20 o 30 s. El costo es la estimación de Claude Code (`total_cost_usd`) que guarda el índice de `factory-datos`: con la suscripción no se paga por uso. El cupo es la utilización de las ventanas de Claude al empezar cada rol, y la contamina el uso interactivo de la misma cuenta.
+La primera especificación pasó entera el 2026-12-20; la segunda, «En vivo», el 2026-12-22, y la tercera, «Métricas», el 2026-12-24. Están al final: [en vivo](#especificación-2-en-vivo) y [métricas](#especificación-3-métricas). Las horas son UTC. Las de fusión y cierre salen de la API (`mergedAt`, `closedAt`). Las de los cambios de etiqueta salen del comentario de transición o de cuando se vio el cambio, consultando cada 20 o 30 s. El costo es la estimación de Claude Code (`total_cost_usd`) que guarda el índice de `factory-datos`: con la suscripción no se paga por uso. El cupo es la utilización de las ventanas de Claude al empezar cada rol, y la contamina el uso interactivo de la misma cuenta.
 
 Intervenciones: solo se anotan las que no son aprobar un plan o un PR.
 
@@ -18,7 +18,7 @@ Intervenciones: solo se anotan las que no son aprobar un plan o un PR.
 
 1. **La línea:** estática, solo con datos de raw. Es la que cumple el criterio de la fase.
 2. **En vivo:** estado real desde la API de issues, agentes activos desde la API de Actions, refresco y animaciones con `prefers-reduced-motion`. Hecha el 2026-12-22.
-3. **Métricas:** gráficas de costo, herramientas y delegación.
+3. **Métricas:** gráficas de costo, herramientas y delegación. Hecha el 2026-12-24.
 
 El tiempo real (webhooks y servidor) queda para la fase 4.
 
@@ -151,9 +151,73 @@ La persona operadora aprobó el plan. Los PR los revisó y aprobó Claude Code d
 
 ### Lo que queda sin resolver
 
-- Si falla la lectura de los issues, un agente puede seguir marcado «trabajando» hasta la siguiente lectura buena. Con el cupo agotado puede durar hasta una hora.
-- Si el panel se abre en una pestaña oculta, hace igualmente la primera lectura.
-- La animación de una ficha puede cortarse si el índice llega justo después de los issues y trae cambios.
+- (Resuelto en la especificación 3, PR #40.) Si falla la lectura de los issues, un agente puede seguir marcado «trabajando» hasta la siguiente lectura buena. Con el cupo agotado puede durar hasta una hora.
+- (Resuelto en la especificación 3, PR #40.) Si el panel se abre en una pestaña oculta, hace igualmente la primera lectura.
+- (Resuelto en la especificación 3, PR #41.) La animación de una ficha puede cortarse si el índice llega justo después de los issues y trae cambios.
 - El implementador volvió a tener `Bash` denegado, de 1 a 3 veces en 8 de sus 9 ejecuciones. Sigue sin mirarse qué orden intentaba.
 - Las animaciones no se han visto en el panel publicado con un agente trabajando de verdad, solo con datos simulados. Tampoco se ha probado en Firefox ni en Safari.
-- La tercera especificación, la de métricas, está sin escribir.
+- La tercera especificación, la de métricas, está sin escribir. (Hecha: es la siguiente sección.)
+
+## Especificación 3: métricas
+
+[Especificación #32](https://github.com/jordin-garcia/panel/issues/32), «Métricas»: gráficas de costo, herramientas y delegación, más los tres defectos que dejó «En vivo». El borrador está en [2026-12-23-panel-metricas.md](superpowers/specs/2026-12-23-panel-metricas.md). Todo pasó el 2026-12-24. La factory corrió con la versión `76c4d14`, y esta especificación sirvió también para comprobar sus dos cambios.
+
+| Hora | Qué pasó |
+|---|---|
+| 02:14:13 | `factory:lista` |
+| 02:17:32 | Plan de 7 tareas, `factory:plan-propuesto`. 26 turnos, 130 s, 0,7255 USD |
+| 02:35:35 | La persona operadora aprueba el plan |
+| 04:59:16 | Especificación en `factory:hecha` y cerrada |
+
+| Tarea | PR | Tamaño | Rondas | Fusión | Costo |
+|---|---|---|---|---|---|
+| [#33](https://github.com/jordin-garcia/panel/issues/33) Defectos de lectura | [#40](https://github.com/jordin-garcia/panel/pull/40) | +98 −8, 3 archivos | 1 | 02:52:34 | 0,7963 USD |
+| [#34](https://github.com/jordin-garcia/panel/issues/34) Defecto de la animación | [#41](https://github.com/jordin-garcia/panel/pull/41) | +97 −3, 4 | 1 | 03:02:41 | 0,6171 USD |
+| [#35](https://github.com/jordin-garcia/panel/issues/35) Lógica de costos y herramientas | [#42](https://github.com/jordin-garcia/panel/pull/42) | +204 −5, 8 | 1 | 03:12:36 | 0,5837 USD |
+| [#36](https://github.com/jordin-garcia/panel/issues/36) Bloque «Costo» | [#43](https://github.com/jordin-garcia/panel/pull/43) | +259 −5, 10 | 3: una por el revisor y otra por la persona | 04:11:00 | 1,7116 USD |
+| [#37](https://github.com/jordin-garcia/panel/issues/37) Bloque «Herramientas» | [#44](https://github.com/jordin-garcia/panel/pull/44) | +89 −1, 3 | 1 | 04:20:10 | 0,4352 USD |
+| [#38](https://github.com/jordin-garcia/panel/issues/38) Lectura de `metricas.json` | [#45](https://github.com/jordin-garcia/panel/pull/45) | +262 −9, 6 | 2, por el revisor | 04:45:41 | 1,2298 USD |
+| [#39](https://github.com/jordin-garcia/panel/issues/39) Bloque «Delegación» | [#46](https://github.com/jordin-garcia/panel/pull/46) | +287 −6, 8 | 1 | 04:56:21 | 0,7401 USD |
+
+- **Tiempo:** 2 h 45 min 3 s desde `factory:lista` hasta el cierre, con las esperas incluidas.
+- **Costo estimado:** 6,8394 USD en 21 ejecuciones con agente: 1 planificación (0,7255), 10 implementaciones (2,1247) y 10 revisiones (3,9892).
+- **Métricas acumuladas de `panel`:** 21 tareas hechas, 0 bloqueadas, 1,33 rondas y 0,8930 USD por tarea, sin problemas tras el merge. Criterio de delegación: 21 tareas de riesgo bajo, 17 aprobadas sin cambios (80,9 %), `cumple: false`. Ya hay tareas suficientes; falta llegar al 90 %.
+
+### Los dos cambios de `76c4d14`
+
+| Qué se esperaba | Resultado |
+|---|---|
+| El planificador copia los límites de la especificación en cada tarea | **Funciona.** El límite de 300 líneas, los archivos que no se tocan y la prohibición de dependencias están en 7 de 7 tareas. En la especificación 2, las 300 líneas no estaban en ninguna. No hizo falta ningún comentario a mano |
+| El implementador declara el test que vio fallar | **Lo declara en 7 de 7 tareas**, y al ejecutar los tests de cada PR con los archivos modificados en su versión anterior, en los siete hay tests que fallan sin el cambio. Pero declarar no es cumplir siempre: en la #38 reconoce que escribió `metricas.ts` antes de ejecutar su test, así que ese no lo vio fallar |
+
+El texto del PR no se actualiza en las rondas de cambios: lo que declara es de la primera.
+
+### Quién revisó
+
+La persona operadora aprobó la especificación y el plan. Los siete PR los revisó y aprobó Claude Code desde su cuenta, con un encargo general de aprobar lo que estuviera correcto. La petición de cambios del #43 la autorizó ella.
+
+### Intervenciones adicionales
+
+1. **Cambios pedidos en el PR #43** (04:02:31), por dos fallos que no vieron ni el CI ni el revisor:
+   - Las barras de los issues de menos de 1 USD se pintaban más cortas de lo debido: la de la tarea #32 de `proyecto-prueba` medía 212 px en lugar de 535. `flex-grow` recibía los dólares, y si la suma es menor que 1 no se reparte todo el ancho.
+   - El panel podía quedarse en «Leyendo datos…» si la pestaña pasaba a verse justo mientras cargaba. El defecto venía del PR #40 y estuvo publicado desde las 02:52 hasta la fusión del #43.
+
+### Cómo se comprobó
+
+- **Cada PR:** `npm run verificar` en local, y sus tests contra el código anterior.
+- **Defectos:** se reprodujeron con tests propios antes de escribir la especificación, y pasan desde el PR #41.
+- **Cifras:** el costo, los usos por herramienta y el criterio se calcularon aparte con los datos reales y coinciden.
+- **Interfaz (#36, #37 y #39):** compilada en local y medida en Chromium con datos reales, a 1280 y 320 px, y la #36 y la #39 también a 700.
+- **Panel publicado** (04:59): los tres bloques en los dos proyectos, 24 issues en Hecha en `panel`, sin desbordes a 1280, 700 y 320 px y sin errores en la consola.
+
+### Lo que enseñó
+
+- **Un test de estilos no ve lo que se pinta.** El ancho de las barras estaba bien en el DOM y mal en la pantalla. Con las gráficas hay que medir en un navegador.
+- **El revisor encuentra tests que no prueban nada.** En la #38 rechazó uno que habría pasado con el código mal. No ve, en cambio, los fallos de dibujo ni las carreras entre eventos.
+- **Dos descuidos de quien revisaba:** el PR #40 se aprobó con la carrera de la pestaña sin detectar, y el #42 se aprobó en la misma orden que comprobaba las cifras, antes de leerlas. Coincidían, pero la aprobación va siempre en un paso aparte.
+
+### Lo que queda sin resolver
+
+- El implementador tuvo `Bash` denegado de 1 a 4 veces en sus 10 ejecuciones. Por lo que cuenta en los PR #40 y #45, algunas veces intentaba `git diff` para medir el tamaño del cambio y ver el código de salida de una orden. No puede medir el límite de 300 líneas y lo estima.
+- Los datos de `raw.githubusercontent.com` pueden llegar con hasta 5 minutos de retraso, así que «Métricas» va algo por detrás de la línea.
+- Las animaciones siguen sin verse en el panel publicado con un agente trabajando, y no se ha probado en Firefox ni en Safari.
