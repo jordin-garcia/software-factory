@@ -48,6 +48,8 @@ En `plantillas/web-servidor/`. Lo que no se nombra se copia de `web-estatica`.
 | `.github/despliegue/lib/rol.ts` | SQL del usuario `aplicacion` |
 | `.github/despliegue/lib/cloudflare.ts` | Configuración y versiones de Wrangler |
 | `.github/despliegue/lib/salud.ts` | Espera a `/salud` |
+| `.github/despliegue/lib/despliegue.ts` | Orden de un despliegue y de una reversión |
+| `.github/despliegue/lib/errores.ts` | El error propio, cuyo mensaje se puede publicar |
 | `.github/despliegue/lib/neon.ts` | Ramas de la base de pruebas |
 | `.github/despliegue/lib/io.ts` | Entorno, Wrangler y conexión con `pg` |
 | `.github/despliegue/*.ts` | Un punto de entrada por operación: `revisar-migraciones`, `desplegar`, `revertir`, `vista-previa`, `limpiar` |
@@ -79,14 +81,14 @@ La tarea 1 es un **punto de decisión** y necesita las cuentas. Las tareas 2 a 5
 **Interfaces:**
 - Produces: las cuatro salidas reales de Wrangler, sin identificadores de cuenta. Las usan las tareas 6 y 7.
 
-- [ ] **Step 1:** La persona operadora crea un Worker vacío `supuestos-pruebas`, un token de Cloudflare con rol `Editor` solo sobre él, un proyecto de Neon desechable y su clave de proyecto. Pedir permiso para crear el repositorio público desechable `supuestos-servidor`; ella guarda ahí las credenciales, en un entorno `vista-previa`.
-- [ ] **Step 2:** Configurar ese entorno con las reglas de rama `main` y `refs/pull/*/merge`. Lanzar un flujo desde un PR, al cerrarlo y desde otra rama. Expected: los dos primeros reciben los secretos y el tercero es rechazado. El caso del fork se comprueba con la documentación y los tests: no hay segunda cuenta.
-- [ ] **Step 3:** Con el token `Editor`, ejecutar `wrangler preview --name pr-1 --secrets-file <json> --var COMMIT:<sha> --json`, y después `wrangler preview delete`. Expected: código 0, y la vista previa lee el secreto y la variable. La CLI admite las dos opciones aunque la página de documentación no las lista. Si falla: `wrangler versions upload --preview-alias pr-1 --secrets-file <json>`.
-- [ ] **Step 4:** Desplegar dos veces con `wrangler deploy --message <sha>` y ejecutar `wrangler rollback <id> --message prueba --yes`. Expected: vuelve la primera, `versions list --json` contiene el mensaje de cada una y el secreto del Worker se conserva.
-- [ ] **Step 5:** Crear con la clave de proyecto una rama de Neon con cómputo, y pedir su `connection_uri`. Con ella, ejecutar el SQL que describe el paso 4 de la tarea 3. Expected: el usuario `aplicacion` lee y escribe, y recibe `42501` al crear una tabla.
-- [ ] **Step 6:** Publicar una ruta que lee 50 filas con `@neondatabase/serverless` y hacer 500 peticiones, 10 a la vez. Expected: ninguna responde 1102. **Si alguna lo hace, parar y preguntar a la persona operadora: plan de pago u otro proveedor.**
-- [ ] **Step 7:** Guardar las cuatro salidas como fixtures y anotar resultados y enlaces en `docs/supuestos.md`. Confirmar con la persona la lista de restos y borrarlos.
-- [ ] **Step 8:** Commit `docs: supuestos de Workers y Neon`.
+- [x] **Step 1:** La persona operadora crea un Worker vacío `supuestos-pruebas`, un token de Cloudflare con rol `Editor` solo sobre él, un proyecto de Neon desechable y su clave de proyecto. Pedir permiso para crear el repositorio público desechable `supuestos-servidor`; ella guarda ahí las credenciales, en un entorno `vista-previa`.
+- [x] **Step 2:** Configurar ese entorno con las reglas de rama `main` y `refs/pull/*/merge`. Lanzar un flujo desde un PR, al cerrarlo y desde otra rama. Expected: los dos primeros reciben los secretos y el tercero es rechazado. El caso del fork se comprueba con la documentación y los tests: no hay segunda cuenta.
+- [x] **Step 3:** Con el token `Editor`, ejecutar `wrangler preview --name pr-1 --secrets-file <json> --var COMMIT:<sha> --json`, y después `wrangler preview delete`. Expected: código 0, y la vista previa lee el secreto y la variable. La CLI admite las dos opciones aunque la página de documentación no las lista. Si falla: `wrangler versions upload --preview-alias pr-1 --secrets-file <json>`.
+- [x] **Step 4:** Desplegar dos veces con `wrangler deploy --message <sha>` y ejecutar `wrangler rollback <id> --message prueba --yes`. Expected: vuelve la primera, `versions list --json` contiene el mensaje de cada una y el secreto del Worker se conserva.
+- [x] **Step 5:** Crear con la clave de proyecto una rama de Neon con cómputo, y pedir su `connection_uri`. Con ella, ejecutar el SQL que describe el paso 4 de la tarea 3. Expected: el usuario `aplicacion` lee y escribe, y recibe `42501` al crear una tabla.
+- [x] **Step 6:** Publicar una ruta que lee 50 filas con `@neondatabase/serverless` y hacer 500 peticiones, 10 a la vez. Expected: ninguna responde 1102. **Si alguna lo hace, parar y preguntar a la persona operadora: plan de pago u otro proveedor.**
+- [x] **Step 7:** Guardar las cuatro salidas como fixtures y anotar resultados y enlaces en `docs/supuestos.md`. Confirmar con la persona la lista de restos y borrarlos.
+- [x] **Step 8:** Commit `docs: supuestos de Workers y Neon`.
 
 ### Tarea 2: La factory distingue plantillas
 
@@ -110,7 +112,7 @@ export function validarNombreProyecto(nombre: string, registro: Proyecto[], plan
 
 La puerta lee la plantilla del proyecto y no de `proyectos.json`: el proyecto usa la factory en un commit anterior a su propio registro.
 
-- [ ] **Step 1: Escribir los tests**
+- [x] **Step 1: Escribir los tests**
 
 ```ts
 test('web-servidor añade dos checks y web-estatica conserva los suyos', () => {
@@ -138,10 +140,10 @@ test('una plantilla desconocida en config.json impide aprobar', …)        // c
 test('un PR del despachador se compara con la plantilla del proyecto', …) // leerPlantilla recibe 'web-servidor'
 ```
 
-- [ ] **Step 2:** Run `npx vitest run tests/proyecto.test.ts tests/puerta.test.ts tests/atender-puerta.test.ts`. Expected: FAIL.
-- [ ] **Step 3:** Implementar las funciones. `puerta-io.ts` lee la plantilla de la configuración de `main` que ya pide, y usa `checksObligatorios` en `checks` y `checksRequeridos`.
-- [ ] **Step 4:** Run `npm run tipos` y `npm test`, repartido con `--shard`. Expected: PASS.
-- [ ] **Step 5:** Commit `feat: la factory distingue plantillas en los checks y en la puerta`.
+- [x] **Step 2:** Run `npx vitest run tests/proyecto.test.ts tests/puerta.test.ts tests/atender-puerta.test.ts`. Expected: FAIL.
+- [x] **Step 3:** Implementar las funciones. `puerta-io.ts` lee la plantilla de la configuración de `main` que ya pide, y usa `checksObligatorios` en `checks` y `checksRequeridos`.
+- [x] **Step 4:** Run `npm run tipos` y `npm test`, repartido con `--shard`. Expected: PASS.
+- [x] **Step 5:** Commit `feat: la factory distingue plantillas en los checks y en la puerta`.
 
 ### Tarea 3: La aplicación de la plantilla
 
@@ -171,7 +173,7 @@ export function sentenciasRol(clave: string | null): string;   // null: sin cont
 - `npm run build` deja `dist/interfaz/` y `dist/servidor/index.js`, un solo módulo que exporta `{ fetch }`. El Worker lee `BASE_URL` y `COMMIT`.
 - Marcador nuevo: `__SUBDOMINIO__`. `copiar-plantilla` acepta `--subdominio`, opcional.
 
-- [ ] **Step 1: Escribir los tests del servidor**
+- [x] **Step 1: Escribir los tests del servidor**
 
 ```ts
 test('/salud responde 200 con el commit si la base contesta', async () => {
@@ -193,7 +195,7 @@ test('el usuario de la aplicación no puede cambiar el esquema', async () => {
 });
 ```
 
-- [ ] **Step 2: Ampliar `tests/plantilla.test.ts`.** Convertir en `describe.each(PLANTILLAS)` lo que vale para las dos y añadir, para `web-servidor`:
+- [x] **Step 2: Ampliar `tests/plantilla.test.ts`.** Convertir en `describe.each(PLANTILLAS)` lo que vale para las dos y añadir, para `web-servidor`:
 
 ```ts
 expect(Object.keys(ci.jobs).sort()).toEqual(['e2e', 'estatico', 'lint', 'secretos', 'tests', 'tipos']);
@@ -201,15 +203,15 @@ expect(factory.on.workflow_run).toEqual({ workflows: ['ci', 'vista-previa'], typ
 expect(config).toMatchObject({ plantilla: 'web-servidor', urlDespliegue: 'https://__NOMBRE__.__SUBDOMINIO__.workers.dev/salud' });
 ```
 
-- [ ] **Step 3:** Run. Expected: FAIL.
-- [ ] **Step 4:** Implementar `sentenciasRol`: crea el usuario `aplicacion` si no existe, le da la clave si se pasa, y concede `usage` en `public` y, por defecto en lo que se cree después, `select, insert, update, delete` en tablas y `usage, select` en secuencias. La clave solo admite `[0-9a-f]{64}`; con otra cosa lanza.
-- [ ] **Step 5:** Implementar la aplicación. `/salud` hace `select 1` y espera 5 segundos por defecto. `crearBaseDePruebas` ejecuta `sentenciasRol(null)`, aplica `migraciones/*.sql` en orden, si la carpeta existe, y termina con `set role aplicacion`.
-- [ ] **Step 6:** Los e2e usan `tsx pruebas/servidor.ts`, que sirve `dist/interfaz` y el manejador con PGlite. Si existe la variable `URL_BASE`, se ejecutan contra esa dirección y no arrancan nada. Comprueban el título y que `/salud` responde 200.
-- [ ] **Step 7:** Reglas de `.dependency-cruiser.cjs`: la interfaz no importa `src/servidor/` ni `src/datos/`; `src/logica/` no importa ninguna otra capa; solo `src/servidor/` importa `src/datos/`; nada de `src/` salvo los tests importa `pruebas/`. ESLint ignora `.github/`.
-- [ ] **Step 8:** Documentar en `AGENTS.md` y `docs/arquitectura.md`: las capas; todo el SQL en `src/datos/` y con parámetros; una migración nueva por archivo `0001_nombre.sql`; nunca editar una publicada; deben funcionar con la versión anterior del código; y no pueden llevar `begin`, `commit` ni comentarios de Squawk.
-- [ ] **Step 9:** En la factory: añadir `allowImportingTsExtensions` a `tsconfig.json` y `pg`, `@types/pg` y `@electric-sql/pglite` a las dependencias de desarrollo. Convertir el trabajo `plantilla` del CI en una matriz con las dos plantillas.
-- [ ] **Step 10:** Run en la plantilla renderizada `npm run verificar` y `npm run e2e`, y `npm test` en la factory. Expected: PASS.
-- [ ] **Step 11:** Commit `feat: aplicación de la plantilla web-servidor`.
+- [x] **Step 3:** Run. Expected: FAIL.
+- [x] **Step 4:** Implementar `sentenciasRol`: crea el usuario `aplicacion` si no existe, le da la clave si se pasa, y concede `usage` en `public` y, por defecto en lo que se cree después, `select, insert, update, delete` en tablas y `usage, select` en secuencias. La clave solo admite `[0-9a-f]{64}`; con otra cosa lanza.
+- [x] **Step 5:** Implementar la aplicación. `/salud` hace `select 1` y espera 5 segundos por defecto. `crearBaseDePruebas` ejecuta `sentenciasRol(null)`, aplica `migraciones/*.sql` en orden, si la carpeta existe, y termina con `set role aplicacion`.
+- [x] **Step 6:** Los e2e usan `tsx pruebas/servidor.ts`, que sirve `dist/interfaz` y el manejador con PGlite. Si existe la variable `URL_BASE`, se ejecutan contra esa dirección y no arrancan nada. Comprueban el título y que `/salud` responde 200.
+- [x] **Step 7:** Reglas de `.dependency-cruiser.cjs`: la interfaz no importa `src/servidor/` ni `src/datos/`; `src/logica/` no importa ninguna otra capa; solo `src/servidor/` importa `src/datos/`; nada de `src/` salvo los tests importa `pruebas/`. ESLint ignora `.github/`.
+- [x] **Step 8:** Documentar en `AGENTS.md` y `docs/arquitectura.md`: las capas; todo el SQL en `src/datos/` y con parámetros; una migración nueva por archivo `0001_nombre.sql`; nunca editar una publicada; deben funcionar con la versión anterior del código; y no pueden llevar `begin`, `commit` ni comentarios de Squawk.
+- [x] **Step 9:** En la factory: añadir `allowImportingTsExtensions` a `tsconfig.json` y `pg`, `@types/pg` y `@electric-sql/pglite` a las dependencias de desarrollo. Convertir el trabajo `plantilla` del CI en una matriz con las dos plantillas.
+- [x] **Step 10:** Run en la plantilla renderizada `npm run verificar` y `npm run e2e`, y `npm test` en la factory. Expected: PASS.
+- [x] **Step 11:** Commit `feat: aplicación de la plantilla web-servidor`.
 
 ### Tarea 4: El check de migraciones
 
@@ -231,7 +233,7 @@ export function revisarContenido(nombre: string, sql: string): string[];
 export function sinExcepciones(hallazgos: Hallazgo[], excepciones: Excepcion[]): Hallazgo[];
 ```
 
-- [ ] **Step 1: Escribir los tests**
+- [x] **Step 1: Escribir los tests**
 
 ```ts
 const e = (n: string, blob = n, modo = '100644') => ({ ruta: `migraciones/${n}`, modo, blob });
@@ -262,8 +264,8 @@ Un test más ejecuta Squawk de verdad con `squawk.toml`, instalado como dependen
 
 En `tests/plantilla.test.ts`, los trabajos esperados del `ci.yml` de `web-servidor` pasan a incluir `migraciones`.
 
-- [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Escribir `squawk.toml`. Probado con esta versión:
+- [x] **Step 2:** Run. Expected: FAIL.
+- [x] **Step 3:** Escribir `squawk.toml`. Probado con esta versión:
 
 ```toml
 assume_in_transaction = true
@@ -272,9 +274,9 @@ pg_version = "17.0"
 excluded_rules = ["require-lock-timeout", "require-statement-timeout", "require-concurrent-index-creation", "prefer-robust-stmts"]
 ```
 
-- [ ] **Step 4:** Implementar `lib/migraciones.ts` y `revisar-migraciones.ts`. El script compara `HEAD` con `origin/main`, lee el SQL con `git show` y no del disco, y pasa Squawk con `--config` y `--reporter json`, solo a las migraciones que no están en `main`. Si Squawk no devuelve JSON, falla.
-- [ ] **Step 5:** Añadir a `ci.yml` el trabajo `migraciones`, sin secretos y con `fetch-depth: 0`.
-- [ ] **Step 6:** Run. Expected: PASS. Commit `feat: check de migraciones en la plantilla web-servidor`.
+- [x] **Step 4:** Implementar `lib/migraciones.ts` y `revisar-migraciones.ts`. El script compara `HEAD` con `origin/main`, lee el SQL con `git show` y no del disco, y pasa Squawk con `--config` y `--reporter json`, solo a las migraciones que no están en `main`. Si Squawk no devuelve JSON, falla.
+- [x] **Step 5:** Añadir a `ci.yml` el trabajo `migraciones`, sin secretos y con `fetch-depth: 0`.
+- [x] **Step 6:** Run. Expected: PASS. Commit `feat: check de migraciones en la plantilla web-servidor`.
 
 ### Tarea 5: Aplicar migraciones
 
@@ -297,7 +299,7 @@ export function requeridas<N extends string>(...nombres: N[]): Record<N, string>
 export function conPg<T>(url: string, hacer: (c: Conexion) => Promise<T>): Promise<T>;
 ```
 
-- [ ] **Step 1: Escribir los tests**
+- [x] **Step 1: Escribir los tests**
 
 ```ts
 test('aplica las pendientes en orden y, repetida, no hace nada', …)          // ['0001_a.sql','0002_b.sql'] y después []
@@ -313,10 +315,10 @@ test('el error no contiene el dato que lo causó', async () => {
 });
 ```
 
-- [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implementar. El registro es la tabla `factory.migraciones (nombre text primary key, huella text not null, aplicada timestamptz not null default now())`, con la huella SHA-256 del SQL. Cada migración va en su transacción, con `set local lock_timeout = '5s'` y `set local statement_timeout = '60s'`, y se anota dentro de ella.
-- [ ] **Step 4:** `conPg` reintenta la conexión 5 veces, cada 3 segundos, porque la base puede estar dormida. Sus errores tampoco incluyen la dirección.
-- [ ] **Step 5:** Run. Expected: PASS. Commit `feat: aplicar migraciones con registro y sin filtrar datos`.
+- [x] **Step 2:** Run. Expected: FAIL.
+- [x] **Step 3:** Implementar. El registro es la tabla `factory.migraciones (nombre text primary key, huella text not null, aplicada timestamptz not null default now())`, con la huella SHA-256 del SQL. Cada migración va en su transacción, con `set local lock_timeout = '5s'` y `set local statement_timeout = '60s'`, y se anota dentro de ella.
+- [x] **Step 4:** `conPg` reintenta la conexión 5 veces, cada 3 segundos, porque la base puede estar dormida. Sus errores tampoco incluyen la dirección.
+- [x] **Step 5:** Run. Expected: PASS. Commit `feat: aplicar migraciones con registro y sin filtrar datos`.
 
 ### Tarea 6: Desplegar y revertir
 
@@ -349,7 +351,7 @@ export interface EfectosDespliegue {
 
 `desplegar`, `revertir` y `EfectosDespliegue` van en `despliegue/lib/despliegue.ts`.
 
-- [ ] **Step 1: Escribir los tests de despliegue**, con efectos falsos que anotan las llamadas:
+- [x] **Step 1: Escribir los tests de despliegue**, con efectos falsos que anotan las llamadas:
 
 ```ts
 test('migra, publica y comprueba, en ese orden', …)                          // bien: true
@@ -368,7 +370,7 @@ test('la configuración no compila nada y solo pasa por el Worker /api/ y /salud
     assets: { directory: '/a/interfaz', not_found_handling: 'single-page-application', run_worker_first: ['/api/*', '/salud'] } }));
 ```
 
-- [ ] **Step 2: Escribir `tests/flujos-con-secretos.test.ts`.** Para cada flujo de `web-servidor` salvo `factory.yml`, y cada trabajo con `environment` o `secrets.`:
+- [x] **Step 2: Escribir `tests/flujos-con-secretos.test.ts`.** Para cada flujo de `web-servidor` salvo `factory.yml`, y cada trabajo con `environment` o `secrets.`:
 
 ```ts
 expect(ordenes.filter(o => !/^(npm ci --ignore-scripts|node [a-z-]+\.ts)$/.test(o.run) || o.carpeta !== '.github/despliegue')).toEqual([]);
@@ -379,12 +381,12 @@ expect(acciones.filter(a => !['actions/checkout', 'actions/setup-node', 'actions
 
 Otro test comprueba que ningún trabajo sin `environment` menciona `secrets.` y que `psql` no aparece en ningún flujo ni script.
 
-- [ ] **Step 3:** Run. Expected: FAIL.
-- [ ] **Step 4:** Implementar las librerías. `io.ts` gana `wrangler(args: string[]): string`: usa el binario local, con `WRANGLER_SEND_METRICS=false`, y no escribe su salida; si falla, lanza con el comando y el código, sin argumentos.
-- [ ] **Step 5:** Escribir `desplegar.yml`: `push` a `main` y `workflow_dispatch`. `compilar` no tiene secretos, comprueba que `dist/` no contiene enlaces simbólicos y sube el artefacto. `publicar` usa el entorno `produccion`.
-- [ ] **Step 6:** Escribir `revertir.yml`: `workflow_dispatch` con la entrada opcional `version`, pasada por variable de entorno. Los dos flujos comparten `concurrency: { group: produccion, cancel-in-progress: false }` y escriben en el resumen el identificador de la versión que queda.
-- [ ] **Step 7:** En el CI de la factory, ejecutar cada script sin credenciales. Expected: termina con código 1 y la lista de las que faltan. Comprueba también que `node` los ejecuta sin compilar.
-- [ ] **Step 8:** Run. Expected: PASS. Commit `feat: desplegar con comprobación de salud y revertir`.
+- [x] **Step 3:** Run. Expected: FAIL.
+- [x] **Step 4:** Implementar las librerías. `io.ts` gana `wrangler(args: string[]): string`: usa el binario local, con `WRANGLER_SEND_METRICS=false`, y no escribe su salida; si falla, lanza con el comando y el código, sin argumentos.
+- [x] **Step 5:** Escribir `desplegar.yml`: `push` a `main` y `workflow_dispatch`. `compilar` no tiene secretos, comprueba que `dist/` no contiene enlaces simbólicos y sube el artefacto. `publicar` usa el entorno `produccion`.
+- [x] **Step 6:** Escribir `revertir.yml`: `workflow_dispatch` con la entrada opcional `version`, pasada por variable de entorno. Los dos flujos comparten `concurrency: { group: produccion, cancel-in-progress: false }` y escriben en el resumen el identificador de la versión que queda.
+- [x] **Step 7:** En el CI de la factory, ejecutar cada script sin credenciales. Expected: termina con código 1 y la lista de las que faltan. Comprueba también que `node` los ejecuta sin compilar.
+- [x] **Step 8:** Run. Expected: PASS. Commit `feat: desplegar con comprobación de salud y revertir`.
 
 **Notas de lo ya construido**
 
@@ -456,6 +458,9 @@ expect(desplegar.if).toContain('github.event.pull_request.head.repo.full_name ==
 - La configuración necesita el bloque `previews`, aunque esté vacío: sin él, `wrangler preview` falla.
 - Una vista previa inexistente da código 1 y `[code: 10025]` en la salida de error: `esVistaPreviaInexistente` busca ese código, no el texto.
 - `wrangler preview` lee de git el mensaje del último commit y lo manda a Cloudflare: pasar `--message` con el commit.
+- Todo trabajo con secretos descarga con `sparse-checkout-cone-mode: false`. Sin eso llegan los archivos de la raíz, y un `package.json` con `workspaces` hace que `npm ci` instale lo que diga el proyecto ([supuestos](../../supuestos.md#desplegar-y-revertir-fase-4-2026-12-26)). `tests/flujos-con-secretos.test.ts` lo exige en todos los flujos de la plantilla.
+- `wrangler(args, configuracion)` escribe la configuración en una carpeta temporal, trabaja en ella y la borra. Solo devuelve la salida estándar: para reconocer `[code: 10025]` hará falta leer también la de error, sin publicarla.
+- `revisarArtefacto` y `ejecutar`, en `io.ts`, sirven también para la vista previa.
 
 ### Tarea 8: Crear proyectos con la plantilla nueva
 
@@ -496,6 +501,9 @@ test('nuevo-proyecto ofrece las plantillas conocidas, con web-estatica por defec
 - Documentar el orden de una excepción: primero se fusiona en `main` por la salida de emergencia y después se actualiza la rama del PR.
 - `actualizar-despachador` solo actualiza `factory.yml`: explicar cómo llevar a mano a un proyecto los arreglos de `.github/despliegue/`.
 - `README.md` solo nombra `web-estatica`.
+- Documentar `revertir`: sin versión elige la publicada antes de la activa, que puede ser una que ya falló. Si no está sana, vuelve a la que había y termina en rojo con la lista de versiones que se pueden pedir.
+- Documentar qué hacer con `revertir` después de rotar `BASE_URL`: Wrangler acepta solo volver a una versión con otro secreto, y no se sabe qué valor queda.
+- Cuando Wrangler falla, el registro solo dice la orden y el código. Para saber la causa hay que repetir la orden a mano.
 - Los proyectos nuevos de Neon usan Postgres 18: revisar el `pg_version` de `squawk.toml`, que dice `17.0`.
 
 ### Tarea 9: Probar la base con un proyecto real

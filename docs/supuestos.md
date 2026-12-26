@@ -873,7 +873,7 @@ Los permisos no cambian: el trabajo `registrar` sigue con `contents: write` y na
 
 ## Workers y Neon (fase 4, 2026-12-26)
 
-Tarea 1 del [plan de la plantilla con servidor](superpowers/plans/2026-12-25-web-con-servidor.md). Se probó desde GitHub Actions, en el repositorio público y desechable `supuestos-servidor`, con un token de cuenta de Cloudflare de rol `Editor` solo sobre el Worker `supuestos-pruebas` y una clave de Neon limitada a un proyecto. Los enlaces a los runs dejarán de funcionar cuando se borre el repositorio.
+Tarea 1 del [plan de la plantilla con servidor](superpowers/plans/2026-12-25-web-con-servidor.md). Se probó desde GitHub Actions, en el repositorio público y desechable `supuestos-servidor`, con un token de cuenta de Cloudflare de rol `Editor` solo sobre el Worker `supuestos-pruebas` y una clave de Neon limitada a un proyecto. El repositorio ya está borrado: los enlaces a los runs no funcionan.
 
 **Todos los supuestos se cumplen: no hace falta ninguna de las alternativas de la especificación.**
 
@@ -904,6 +904,29 @@ Además se probó `aplicarMigraciones` por primera vez en un Postgres real de Ne
 
 Las cuatro salidas de Wrangler, sin identificadores de cuenta, están en `tests/fixtures/wrangler/`.
 
+## Desplegar y revertir (fase 4, 2026-12-26)
+
+Tarea 6 del [plan de la plantilla con servidor](superpowers/plans/2026-12-25-web-con-servidor.md). Todo se probó en local, sin cuentas ni claves: los scripts enteros con Wrangler y `/salud` de mentira, y Wrangler 4.177.0 de verdad con `deploy --dry-run` y contra una API falsa. **Contra Cloudflare y Neon no se ha probado:** lo hace la tarea 9.
+
+**Decisiones:**
+
+- **Salud:** 30 segundos seguidos de respuestas 200 con el commit nuevo, preguntando cada 5, dentro del límite de 120. Cualquier otra respuesta reinicia la cuenta.
+- **Orden:** las versiones se leen antes de migrar. Si Cloudflare no contesta, la base no se toca.
+- **Vuelta atrás:** también si Wrangler falla después de activar la versión nueva. Solo se vuelve a versiones que publicó la factory.
+- **`revertir` sin versión** elige la que se publicó antes de la activa, con otro commit. Puede ser una que falló al desplegarse, porque sigue en la lista. Si no está sana, vuelve a la que había y termina en rojo.
+- **`publicar` y `revertir` tienen 30 minutos de límite,** para no cortar una vuelta atrás. El verificador espera 15: en el peor caso abrirá una incidencia aunque el despliegue siga.
+
+**Lo que no se esperaba:**
+
+- **La raíz del proyecto podía cambiar lo que instala un trabajo con secretos.** La descarga parcial de `actions/checkout` usa por defecto el modo cono, que trae también los archivos de la raíz. Con `"workspaces": [".github/despliegue"]` en el `package.json` de la raíz, `npm ci --ignore-scripts` instala desde el `package-lock.json` de la raíz: un `pg` falso se ejecutaba con las credenciales de producción. Lo encontró y reprodujo la revisión, antes de subir nada. Se evita con `sparse-checkout-cone-mode: false`, y un test con un repositorio hostil lo comprueba.
+- **Volver a una versión anterior a un cambio de secreto:** la API contesta con el código 10220 y Wrangler, sin terminal, lo confirma solo. Está leído en su código y visto contra la API falsa. No se sabe qué valor del secreto queda: si es el antiguo, volver atrás después de rotar `BASE_URL` puede dejar la aplicación sin base.
+- **`versions list` solo da las 10 últimas versiones.** Si la activa no está entre ellas, no hay vuelta atrás automática, y el mensaje lo dice.
+
+**Pendiente:**
+
+- El trabajo `migraciones` del `ci.yml` de la plantilla tiene el mismo problema de `workspaces`. No tiene secretos, pero un PR podría cambiar el Squawk que lo revisa. Necesita la descarga completa, así que ahí el arreglo sería `npm ci --ignore-scripts --workspaces=false`.
+- Un `.gitattributes` en la raíz sigue cambiando cómo se descargan los scripts, aunque él no se descargue. No permite elegir qué se ejecuta, pero puede dejar sin funcionar `desplegar` y `revertir` hasta que se corrija.
+
 ## Restos de los experimentos
 
 Estado tras la limpieza del 2026-11-26:
@@ -928,3 +951,5 @@ Ya estaban limpios: los artefactos, las ramas `experimento/b2-*`, la rama `exper
 Tarea 19: la rama del PR #24 de `proyecto-prueba` se borró al fusionarse. El [issue #25](https://github.com/jordin-garcia/proyecto-prueba/issues/25) quedó bloqueado porque ya estaba cumplido; se cierra con la confirmación de la persona operadora. Su entrada sigue en el índice: es un dato real. La copia de las mutaciones ya se borró, después de quitar su enlace a `node_modules`.
 
 Tarea 20: no quedan restos en GitHub. Los issues #26, #27, #28, #31, #32, #34 y #35 de `proyecto-prueba` están cerrados como hechos y las ramas de sus PR se borraron al fusionarse. No hubo forks ni cuentas de prueba. El detalle está en [pruebas-fase-2.md](pruebas-fase-2.md#restos).
+
+Fase 4, tarea 1: el repositorio `supuestos-servidor` está borrado, según confirmó la persona operadora el 2026-12-26. Aquí no consta qué se hizo con el Worker `supuestos-pruebas`, el proyecto desechable de Neon y sus dos credenciales.
