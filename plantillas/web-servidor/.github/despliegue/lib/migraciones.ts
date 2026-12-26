@@ -1,5 +1,8 @@
-// Las reglas de las migraciones. Lo que llega del PR se trata como hostil.
+// Las reglas de las migraciones y cómo se aplican. Lo que llega del PR se trata como hostil.
 // Lo ejecuta `node` sin compilar: solo sintaxis de tipos que se pueda borrar.
+import { createHash } from 'node:crypto';
+import { lstatSync, readdirSync, readFileSync, type Stats } from 'node:fs';
+import { join } from 'node:path';
 
 /** Una entrada de `git ls-tree -r`. */
 export interface EntradaGit { ruta: string; modo: string; blob: string }
@@ -143,4 +146,182 @@ export function explicar({ archivo, regla, linea }: Hallazgo): string {
   const texto = Object.hasOwn(EXPLICACIONES, regla) ? EXPLICACIONES[regla]
     : `Squawk no lo admite. Qué es y cómo evitarlo: https://squawkhq.com/docs/${regla}`;
   return `${archivo}, línea ${linea ?? '?'}: (regla ${regla}) ${texto}`;
+}
+
+/** Lo mínimo que hace falta de una base. `ejecutar` admite varias sentencias en un envío; `consultar`, solo una. */
+export interface Conexion { ejecutar(sql: string): Promise<void>; consultar(sql: string, valores?: unknown[]): Promise<Record<string, unknown>[]> }
+export interface Migracion { nombre: string; sql: string }
+
+/** Un fallo al migrar. Su mensaje se puede publicar: nunca lleva nada de lo que dijo Postgres, salvo el código. */
+export class ErrorMigracion extends Error { override name = 'ErrorMigracion'; }
+
+/** El código de un error de Postgres (SQLSTATE) o de Node (`ECONNRESET`). Es lo único de un error de la base que se puede enseñar. */
+export function codigoDe(error: unknown): string | null {
+  const codigo = (error as { code?: unknown } | null | undefined)?.code;
+  return typeof codigo === 'string' && /^[A-Z0-9_]{1,60}$/.test(codigo) ? codigo : null;
+}
+
+/** Si contestó Postgres. `EPIPE` y otros errores de Node también tienen cinco letras. */
+const esSqlstate = (codigo: string | null): codigo is string => codigo !== null && /^(?!E[A-Z]{4}$)[A-Z0-9]{5}$/.test(codigo);
+
+function modoDe(datos: Stats): string {
+  if (datos.isSymbolicLink()) return '120000';
+  if (!datos.isFile()) return '040000';
+  // Windows no tiene permiso de ejecución y nunca da 100755.
+  return datos.mode & 0o111 ? '100755' : ARCHIVO_NORMAL;
+}
+
+/** Las migraciones de una carpeta, en orden. Lanza si algo no cumple las reglas del check. Sin carpeta no hay ninguna: no existe hasta la primera. */
+export function leerMigraciones(dir: string): Migracion[] {
+  const carpeta = lstatSync(dir, { throwIfNoEntry: false });
+  if (!carpeta) return [];
+  if (!carpeta.isDirectory()) throw new Error('migraciones no es una carpeta normal');
+  const nombres = readdirSync(dir).sort();
+  const problemas = revisarArbol([], nombres.map(n => ({ ruta: CARPETA + n, modo: modoDe(lstatSync(join(dir, n))), blob: '' })));
+  if (problemas.length > 0) throw new Error(problemas.join('\n'));
+  return nombres.map(nombre => {
+    try {
+      return { nombre, sql: new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(join(dir, nombre))) };
+    } catch {
+      throw new Error(`${nombre}: no es texto UTF-8 o no se puede leer`);
+    }
+  });
+}
+
+/** Con autocrlf, git cambia los saltos de línea en Windows: no cuentan. */
+const huellaDe = (sql: string) => createHash('sha256').update(sql.replaceAll('\r\n', '\n')).digest('hex');
+
+/** Las que faltan por aplicar. Lanza si lo aplicado no es justo el principio de la lista. */
+function pendientes(aplicadas: Map<string, string>, migraciones: Migracion[]): Migracion[] {
+  const sobra = [...aplicadas.keys()].find(nombre => !migraciones.some(m => m.nombre === nombre));
+  if (sobra !== undefined) {
+    throw new ErrorMigracion(`${mostrar(sobra)}: está aplicada en la base y no está en la carpeta. No se despliega un código más antiguo que la base: para volver a una versión anterior está el flujo revertir, que no toca la base.`);
+  }
+  const cambiada = migraciones.find(m => aplicadas.has(m.nombre) && aplicadas.get(m.nombre) !== huellaDe(m.sql));
+  if (cambiada) throw new ErrorMigracion(`${cambiada.nombre}: cambió después de aplicarse. Déjala como estaba y añade otra.`);
+  const resto = migraciones.slice(aplicadas.size);
+  const saltada = resto.find(m => aplicadas.has(m.nombre));
+  if (saltada) {
+    const falta = migraciones.find(m => !aplicadas.has(m.nombre));
+    throw new ErrorMigracion(`${falta?.nombre}: está sin aplicar y es anterior a ${saltada.nombre}, que ya lo está. Una persona debe revisar la base.`);
+  }
+  return resto;
+}
+
+/** Devuelve la sesión a sus valores iniciales y suelta lo que dejara la migración anterior. No cabe en una transacción ni con otras sentencias. */
+const LIMPIAR = 'discard all';
+/**
+ * Los valores iniciales tampoco son de fiar: una migración puede cambiarlos con `alter role … set`. Aquí se fija lo que decide cómo lee
+ * Postgres el SQL (las barras y la codificación), dónde crea las cosas y con qué usuario.
+ * Tiene que ir en un envío anterior al de la migración: Postgres separa en palabras cada envío entero antes de ejecutar nada de él.
+ */
+const AJUSTES = `set local role none;
+set local standard_conforming_strings = on;
+set local client_encoding = 'UTF8';
+set local search_path = public;
+set local lock_timeout = '5s';
+set local statement_timeout = '60s'`;
+/** Un número cualquiera, siempre el mismo: identifica el bloqueo de las migraciones. */
+const BLOQUEO = 20261225;
+
+async function abrir(c: Conexion): Promise<void> {
+  await c.ejecutar(LIMPIAR);
+  await c.ejecutar('begin isolation level read committed read write');
+  await c.ejecutar(AJUSTES);
+}
+
+/** Lo anotado, de nombre a huella, o `null` si aún no hay registro. */
+async function leerRegistro(c: Conexion): Promise<Map<string, string> | null> {
+  const [{ hay }] = await c.consultar("select to_regclass('factory.migraciones') is not null as hay");
+  if (!hay) return null;
+  const filas = await c.consultar('select nombre, huella from factory.migraciones order by nombre');
+  return new Map(filas.map(f => [String(f.nombre), String(f.huella)]));
+}
+
+/** El registro va en su esquema, y no en `public`, donde `aplicacion` recibe permiso sobre todo lo que se crea. */
+const CREAR_REGISTRO = `create schema if not exists factory;
+create table factory.migraciones (nombre text primary key, huella text not null, aplicada timestamptz not null default now())`;
+
+/** Si sigue abierta la transacción `id`. `null` si no se puede saber porque la base no contesta. */
+async function sigueAbierta(c: Conexion, id: unknown, trasUnError: boolean): Promise<boolean | null> {
+  try {
+    // Tras un error, la transacción no admite consultas hasta volver al punto. Si es otra, el punto no existe.
+    if (trasUnError) await c.ejecutar('rollback to savepoint factory_antes');
+    const [{ actual }] = await c.consultar('select pg_current_xact_id_if_assigned()::text as actual');
+    return actual === id;
+  } catch (error) {
+    return esSqlstate(codigoDe(error)) ? false : null;
+  }
+}
+
+/** Aplica una en su transacción y la anota en ella. Devuelve si la ha aplicado: otro despliegue puede haberlo hecho antes. */
+async function aplicarUna(c: Conexion, migraciones: Migracion[], { nombre, sql }: Migracion): Promise<boolean> {
+  let id: unknown = null;
+  let fase: 'preparar' | 'migrar' | 'anotar' | 'confirmar' = 'preparar';
+  try {
+    await abrir(c);
+    // Dura lo que la transacción, y así no lo suelta `discard all`.
+    const [{ libre }] = await c.consultar(`select pg_try_advisory_xact_lock(${BLOQUEO}) as libre`);
+    if (!libre) throw new ErrorMigracion(`${nombre}: hay otro despliegue aplicando migraciones. Vuelve a ejecutar este cuando termine.`);
+    const registro = await leerRegistro(c);
+    if (!pendientes(registro ?? new Map(), migraciones).some(m => m.nombre === nombre)) {
+      await c.ejecutar('rollback');
+      return false;
+    }
+    if (!registro) await c.ejecutar(CREAR_REGISTRO);
+    [{ id }] = await c.consultar('select pg_current_xact_id()::text as id');
+    await c.ejecutar('savepoint factory_antes');
+
+    fase = 'migrar';
+    await c.ejecutar(sql);
+
+    fase = 'anotar';
+    if (await sigueAbierta(c, id, false) === false) throw cerrada(nombre);
+    // Otra vez: la migración puede haber cambiado de usuario.
+    await c.ejecutar(AJUSTES);
+    await c.consultar('insert into factory.migraciones (nombre, huella) values ($1, $2)', [nombre, huellaDe(sql)]);
+
+    fase = 'confirmar';
+    await c.ejecutar('commit');
+    return true;
+  } catch (error) {
+    const seCerro = fase === 'migrar' && await sigueAbierta(c, id, true) === false;
+    // Si no contesta, Postgres la deshace al perder la conexión.
+    await c.ejecutar('rollback').catch(() => {});
+    if (error instanceof ErrorMigracion) throw error;
+    if (seCerro) throw cerrada(nombre);
+    const codigo = codigoDe(error);
+    if (esSqlstate(codigo)) throw new ErrorMigracion(`${nombre}: falló con el código ${codigo}`);
+    if (fase === 'confirmar') {
+      throw new ErrorMigracion(`${nombre}: se cortó la conexión al confirmarla y no se sabe si se aplicó. Vuelve a ejecutar el despliegue: si se aplicó, está anotada y no se repite.`);
+    }
+    throw new ErrorMigracion(`${nombre}: falló ${codigo ? `con el error ${codigo}, sin un código de Postgres` : 'sin un código de Postgres, quizá por perder la conexión'}. Vuelve a ejecutar el despliegue.`);
+  }
+}
+
+/** El límite: lo que la migración confirmó por su cuenta ya no se puede deshacer. Solo se puede avisar. */
+const cerrada = (nombre: string) => new ErrorMigracion(`${nombre}: cerró la transacción por su cuenta, con un commit o un rollback. No está anotada, y la base puede haber quedado a medias: una persona debe revisarla antes de volver a desplegar.`);
+
+/**
+ * Aplica las pendientes, cada una en su transacción, y devuelve sus nombres. Se para en la primera que falla y conserva las anteriores.
+ *
+ * Necesita la conexión directa de Neon, no la del agrupador (la que lleva `-pooler`): el agrupador reparte las transacciones entre varias
+ * sesiones, y `discard all` limpiaría una distinta de la que ensució la migración. El bloqueo sí funciona con las dos.
+ */
+export async function aplicarMigraciones(c: Conexion, migraciones: Migracion[]): Promise<string[]> {
+  let porAplicar: Migracion[];
+  try {
+    await abrir(c);
+    const rol = await c.consultar("select 1 from pg_roles where rolname = 'aplicacion'");
+    if (rol.length === 0) throw new ErrorMigracion('Falta el usuario aplicacion en la base. Créalo antes de migrar: sin él, la aplicación no tendría permiso sobre las tablas nuevas.');
+    porAplicar = pendientes(await leerRegistro(c) ?? new Map(), migraciones);
+    await c.ejecutar('rollback');
+  } catch (error) {
+    await c.ejecutar('rollback').catch(() => {});
+    if (error instanceof ErrorMigracion) throw error;
+    throw new ErrorMigracion(`No se ha podido leer el registro de migraciones (${codigoDe(error) ?? 'sin código'}). No se ha aplicado ninguna.`);
+  }
+  const aplicadas: string[] = [];
+  for (const migracion of porAplicar) if (await aplicarUna(c, migraciones, migracion)) aplicadas.push(migracion.nombre);
+  return aplicadas;
 }

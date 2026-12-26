@@ -1,0 +1,109 @@
+// La entrada y salida de los scripts de despliegue: el entorno y la conexión con la base.
+// Lo ejecuta `node` sin compilar: solo sintaxis de tipos que se pueda borrar.
+import { Socket } from 'node:net';
+import { setTimeout as esperar } from 'node:timers/promises';
+import pg from 'pg';
+import { codigoDe, type Conexion } from './migraciones.ts';
+
+/** Las variables de entorno pedidas. GitHub da un secreto que no existe como texto vacío: cuenta como que falta. */
+export function requeridas<N extends string>(...nombres: N[]): Record<N, string> {
+  const faltan = nombres.filter(n => !process.env[n]);
+  if (faltan.length > 0) throw new Error(`Faltan estas variables o secretos: ${faltan.join(', ')}`);
+  return Object.fromEntries(nombres.map(n => [n, process.env[n]])) as Record<N, string>;
+}
+
+/** Un fallo de la base o de la conexión. Se puede publicar: solo lleva el código, nunca el mensaje, el SQL ni la dirección. */
+export class ErrorBase extends Error {
+  override name = 'ErrorBase';
+  code: string | null;
+  constructor(mensaje: string, code: string | null = null) {
+    super(mensaje);
+    this.code = code;
+  }
+}
+
+/** Los errores de `pg` sin código que conviene distinguir. Se comparan enteros: el texto original no se enseña nunca. */
+const SIN_CODIGO: Record<string, string> = {
+  'timeout expired': 'no contesta',
+  'The server does not support SSL connections': 'el servidor no admite TLS',
+};
+
+/** Qué pasó al conectar y si puede arreglarse esperando. Con un usuario, una base o un certificado malos no sirve de nada. */
+function explicarConexion(error: unknown): { codigo: string | null; motivo: string; reintentar: boolean } {
+  const codigo = codigoDe(error);
+  const conocido = error instanceof Error && Object.hasOwn(SIN_CODIGO, error.message) ? SIN_CODIGO[error.message] : 'sin código';
+  const motivo = codigo ?? conocido;
+  return { codigo, motivo, reintentar: !/^28|^3D000$|CERT|^UNABLE_TO_|admite TLS/.test(motivo) };
+}
+
+/**
+ * Los datos de la conexión. No se usa `connectionString`: así los parámetros de la dirección no cuentan, y ni `sslmode=disable` ni
+ * `no-verify` pueden rebajar el TLS. (En pg 8.23.1, `sslmode=require` verifica el certificado, pero deja de hacerlo con
+ * `uselibpqcompat=true`, dejará de hacerlo en la versión 9 y escribe un aviso).
+ */
+function leerDireccion(url: string): pg.ClientConfig {
+  let u: URL | null = null;
+  try {
+    u = new URL(url);
+    const datos = {
+      host: u.hostname.replace(/^\[(.+)\]$/, '$1'), port: Number(u.port || 5432),
+      user: decodeURIComponent(u.username), password: decodeURIComponent(u.password), database: decodeURIComponent(u.pathname.slice(1)),
+    };
+    if (/^postgres(ql)?:$/.test(u.protocol) && datos.host && datos.user && datos.password && datos.database) return datos;
+  } catch {
+    // El error de `URL` lleva dentro la dirección.
+  }
+  throw new ErrorBase('La dirección de la base no es válida. Debe ser postgresql://usuario:contraseña@servidor/base, con los símbolos de la contraseña codificados');
+}
+
+const LIMITE_CONEXION_MS = 15_000;
+const LIMITE_CIERRE_MS = 2_000;
+
+/**
+ * Conecta, llama a `hacer` y cierra siempre. Solo reintenta la conexión, porque la base puede estar dormida: nunca `hacer`.
+ * Siempre va por TLS y comprueba el certificado. Para migrar, la dirección debe ser la directa de Neon, sin `-pooler`:
+ * el motivo está en `aplicarMigraciones`.
+ */
+export async function conPg<T>(url: string, hacer: (c: Conexion) => Promise<T>, { intentos = 5, esperaMs = 3000 } = {}): Promise<T> {
+  const datos = leerDireccion(url);
+  for (let intento = 1; ; intento++) {
+    const socket = new Socket();
+    const cliente = new pg.Client({
+      ...datos, ssl: { rejectUnauthorized: true }, stream: () => socket, connectionTimeoutMillis: LIMITE_CONEXION_MS, keepAlive: true,
+    });
+    // Sin esto, perder la conexión sin una consulta en marcha tira el proceso y escribe el error entero.
+    cliente.on('error', () => {});
+    const cerrar = async () => {
+      // `end` espera a que cierre el otro lado, que puede no contestar.
+      const corte = setTimeout(() => socket.destroy(), LIMITE_CIERRE_MS);
+      await cliente.end().catch(() => {});
+      clearTimeout(corte);
+      socket.destroy();
+    };
+    try {
+      await cliente.connect();
+    } catch (error) {
+      await cerrar();
+      const { codigo, motivo, reintentar } = explicarConexion(error);
+      if (reintentar && intento < intentos) {
+        await esperar(esperaMs);
+        continue;
+      }
+      throw new ErrorBase(`No se ha podido conectar con la base (${motivo})${intento > 1 ? ` tras ${intento} intentos` : ''}`, codigo);
+    }
+    const consultar = async (sql: string, valores?: unknown[]) => {
+      try {
+        return (await cliente.query<Record<string, unknown>>(sql, valores)).rows;
+      } catch (error) {
+        const codigo = codigoDe(error);
+        throw new ErrorBase(error instanceof pg.DatabaseError && codigo ? `La base respondió con el error ${codigo}`
+          : `Se ha perdido la conexión con la base (${codigo ?? 'sin código'})`, codigo);
+      }
+    };
+    try {
+      return await hacer({ consultar, ejecutar: async sql => { await consultar(sql); } });
+    } finally {
+      await cerrar();
+    }
+  }
+}

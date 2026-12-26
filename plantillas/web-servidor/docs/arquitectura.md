@@ -51,6 +51,8 @@ Las carpetas se crean cuando hacen falta.
 - Una migración publicada, que ya está en `main`, nunca se edita, renombra ni borra. Para corregirla se añade otra.
 - **Debe funcionar también con la versión anterior del código**: se aplica antes de desplegar la nueva, y permite volver atrás sin tocar la base. Por eso no borra ni renombra tablas o columnas, y una columna nueva es opcional o tiene un valor por defecto.
 - No puede llevar `begin` ni `commit`: cada migración ya va en su propia transacción.
+- Al desplegar, cada sentencia tiene 60 segundos, y espera como mucho 5 a que se libere una tabla en uso. Si se pasa o falla, la migración se deshace entera, las anteriores se quedan y no se despliega. En el registro solo salen su nombre y el código SQLSTATE: el mensaje de Postgres puede llevar datos.
+- Las aplicadas quedan anotadas en `factory.migraciones`, que la aplicación no puede leer. Una migración no toca el esquema `factory`.
 - Para enteros, textos y fechas con hora, usa `bigint`, `text` y `timestamptz`, y para los identificadores, `generated always as identity`: Squawk rechaza `int`, `serial`, `varchar(n)` y `timestamp`. Los demás tipos, como `boolean`, `date` o `numeric`, valen.
 - Añadir un `check` a una tabla que ya existe falla con `constraint-missing-not-valid`: bloquea la tabla mientras lo comprueba. Se añade con `not valid` y se comprueba en la migración siguiente, con `alter table … validate constraint …`.
 - No puede contener `squawk-`, ni siquiera en un comentario: así se silencia Squawk. Si una regla estorba, dilo en el resumen: las [excepciones](calidad.md#excepciones-de-migraciones) las escribe una persona.
