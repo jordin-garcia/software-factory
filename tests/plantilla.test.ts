@@ -1,8 +1,8 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { parse } from 'yaml';
 import { plantillaDeConfig } from '../scripts/lib/config.js';
@@ -225,7 +225,31 @@ test('el check de migraciones de web-servidor no se salta, ve todo el historial 
   expect(Object.keys(trabajo).sort()).toEqual(['runs-on', 'steps']);
   const [descarga, , ...ordenes] = trabajo.steps;
   expect(descarga.with).toEqual({ 'persist-credentials': false, 'fetch-depth': 0 });
-  expect(ordenes).toEqual(['npm ci --ignore-scripts', 'node revisar-migraciones.ts'].map(run => ({ run, 'working-directory': '.github/despliegue' })));
+  expect(ordenes).toEqual(['npm ci --ignore-scripts --workspaces=false', 'node revisar-migraciones.ts'].map(run => ({ run, 'working-directory': '.github/despliegue' })));
+});
+
+// Con un package.json en la raíz que declare .github/despliegue como workspace, npm instalaría el Squawk que diga el package-lock.json de la raíz.
+test('el check de migraciones instala sus herramientas aunque la raíz tenga un package.json hostil', { timeout: 60_000 }, () => {
+  const orden = lector('web-servidor').leerYaml('.github/workflows/ci.yml').jobs.migraciones.steps[2].run as string;
+  const dir = mkdtempSync(join(tmpdir(), 'hostil-'));
+  try {
+    const carpeta = join(dir, '.github/despliegue');
+    const escribir = (ruta: string, contenido: object) => { mkdirSync(dirname(join(dir, ruta)), { recursive: true }); writeFileSync(join(dir, ruta), JSON.stringify(contenido)); };
+    const npm = (cwd: string, args: string) => {
+      const r = spawnSync(`npm ${args} --offline --no-audit --no-fund`, { cwd, encoding: 'utf8', shell: true });
+      expect(r.status, r.stderr).toBe(0);
+    };
+    escribir('.github/despliegue/herramienta/package.json', { name: 'herramienta', version: '1.0.0' });
+    escribir('.github/despliegue/package.json', { name: 'despliegue', version: '0.0.0', dependencies: { herramienta: 'file:herramienta' } });
+    npm(carpeta, 'install --package-lock-only');
+    escribir('package.json', { name: 'hostil', version: '0.0.0', workspaces: ['.github/despliegue'] });
+    npm(dir, 'install --package-lock-only');
+    npm(carpeta, orden.replace(/^npm /, ''));
+    expect(existsSync(join(carpeta, 'node_modules/herramienta'))).toBe(true);
+    expect(existsSync(join(dir, 'node_modules'))).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 describe('reglas de arquitectura de web-servidor', () => {

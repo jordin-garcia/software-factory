@@ -921,11 +921,9 @@ Tarea 6 del [plan de la plantilla con servidor](superpowers/plans/2026-12-25-web
 - **La raíz del proyecto podía cambiar lo que instala un trabajo con secretos.** La descarga parcial de `actions/checkout` usa por defecto el modo cono, que trae también los archivos de la raíz. Con `"workspaces": [".github/despliegue"]` en el `package.json` de la raíz, `npm ci --ignore-scripts` instala desde el `package-lock.json` de la raíz: un `pg` falso se ejecutaba con las credenciales de producción. Lo encontró y reprodujo la revisión, antes de subir nada. Se evita con `sparse-checkout-cone-mode: false`, y un test con un repositorio hostil lo comprueba.
 - **Volver a una versión anterior a un cambio de secreto:** la API contesta con el código 10220 y Wrangler, sin terminal, lo confirma solo. Está leído en su código y visto contra la API falsa. No se sabe qué valor del secreto queda: si es el antiguo, volver atrás después de rotar `BASE_URL` puede dejar la aplicación sin base.
 - **`versions list` solo da las 10 últimas versiones.** Si la activa no está entre ellas, no hay vuelta atrás automática, y el mensaje lo dice.
+- **El trabajo `migraciones` del `ci.yml` de la plantilla tenía el mismo problema de `workspaces`.** No tiene secretos, pero un PR podía cambiar el Squawk que lo revisa. Necesita la descarga completa, así que instala con `npm ci --ignore-scripts --workspaces=false`. Un test lo comprueba con una raíz hostil.
 
-**Pendiente:**
-
-- El trabajo `migraciones` del `ci.yml` de la plantilla tiene el mismo problema de `workspaces`. No tiene secretos, pero un PR podría cambiar el Squawk que lo revisa. Necesita la descarga completa, así que ahí el arreglo sería `npm ci --ignore-scripts --workspaces=false`.
-- Un `.gitattributes` en la raíz sigue cambiando cómo se descargan los scripts, aunque él no se descargue. No permite elegir qué se ejecuta, pero puede dejar sin funcionar `desplegar` y `revertir` hasta que se corrija.
+**Pendiente:** un `.gitattributes` en la raíz sigue cambiando cómo se descargan los scripts, aunque él no se descargue. No permite elegir qué se ejecuta, pero puede dejar sin funcionar `desplegar` y `revertir` hasta que se corrija.
 
 ## Restos de los experimentos
 
@@ -952,4 +950,4 @@ Tarea 19: la rama del PR #24 de `proyecto-prueba` se borró al fusionarse. El [i
 
 Tarea 20: no quedan restos en GitHub. Los issues #26, #27, #28, #31, #32, #34 y #35 de `proyecto-prueba` están cerrados como hechos y las ramas de sus PR se borraron al fusionarse. No hubo forks ni cuentas de prueba. El detalle está en [pruebas-fase-2.md](pruebas-fase-2.md#restos).
 
-Fase 4, tarea 1: el repositorio `supuestos-servidor` está borrado, según confirmó la persona operadora el 2026-12-26. Aquí no consta qué se hizo con el Worker `supuestos-pruebas`, el proyecto desechable de Neon y sus dos credenciales.
+Fase 4, tarea 1: no quedan restos. La persona operadora confirmó el 2026-12-26 que borró el repositorio `supuestos-servidor`, el Worker `supuestos-pruebas`, el proyecto desechable de Neon y sus credenciales.
