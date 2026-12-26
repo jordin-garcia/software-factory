@@ -1,32 +1,49 @@
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { parse } from 'yaml';
+import { plantillaDeConfig } from '../scripts/lib/config.js';
 import { MARCADORES, debeCopiarse, renderizarPlantilla } from '../scripts/lib/plantilla.js';
+import { PLANTILLAS, type Plantilla } from '../scripts/lib/proyecto.js';
 
-const RAIZ = 'plantillas/web-estatica';
-const leer = (ruta: string) => readFileSync(join(RAIZ, ruta), 'utf8');
-const leerYaml = (ruta: string) => parse(leer(ruta));
-
-const ARCHIVOS = [
+const ARCHIVOS_COMUNES = [
   'package.json', 'package-lock.json', 'tsconfig.json', 'vite.config.ts', 'eslint.config.js', '.dependency-cruiser.cjs',
   'playwright.config.ts', 'index.html', 'src/main.tsx', 'src/App.tsx', 'src/App.test.tsx', 'e2e/inicio.spec.ts',
   'AGENTS.md', 'CLAUDE.md', 'README.md', '.gitignore',
   'docs/arquitectura.md', 'docs/convenciones.md', 'docs/calidad.md', 'docs/diseno.md',
   '.factory/config.json', '.factory/aprobadoras.txt',
-  '.github/workflows/ci.yml', '.github/workflows/desplegar.yml', '.github/workflows/factory.yml',
-  '.github/ISSUE_TEMPLATE/especificacion.yml',
+  '.github/workflows/ci.yml', '.github/workflows/factory.yml', '.github/ISSUE_TEMPLATE/especificacion.yml',
 ];
+const ARCHIVOS_PROPIOS: Record<Plantilla, string[]> = {
+  'web-estatica': ['.github/workflows/desplegar.yml'],
+  'web-servidor': ['vite.servidor.config.ts', 'src/datos/conexion.ts', 'src/servidor/manejador.ts', 'src/servidor/worker.ts',
+    'pruebas/base.ts', 'pruebas/servidor.ts', '.github/despliegue/lib/rol.ts'],
+};
+const URL_DESPLIEGUE: Record<Plantilla, string> = {
+  'web-estatica': 'https://__PROPIETARIO__.github.io/__NOMBRE__/',
+  'web-servidor': 'https://__NOMBRE__.__SUBDOMINIO__.workers.dev/salud',
+};
+const FLUJOS_ESCUCHADOS: Record<Plantilla, string[]> = { 'web-estatica': ['ci'], 'web-servidor': ['ci', 'vista-previa'] };
 
-function listar(dir: string): string[] {
+function listar(raiz: string, dir = raiz): string[] {
   return readdirSync(dir).flatMap(n => {
     const ruta = join(dir, n);
-    return statSync(ruta).isDirectory() ? listar(ruta) : [relative(RAIZ, ruta).replaceAll('\\', '/')];
+    return statSync(ruta).isDirectory() ? listar(raiz, ruta) : [relative(raiz, ruta).replaceAll('\\', '/')];
   });
 }
 
-describe('archivos de la plantilla', () => {
-  test.each(ARCHIVOS)('existe %s', ruta => expect(existsSync(join(RAIZ, ruta))).toBe(true));
+const lector = (plantilla: Plantilla) => {
+  const RAIZ = join('plantillas', plantilla);
+  const leer = (ruta: string) => readFileSync(join(RAIZ, ruta), 'utf8');
+  return { RAIZ, leer, leerYaml: (ruta: string) => parse(leer(ruta)) };
+};
+
+describe.each(PLANTILLAS)('archivos de %s', plantilla => {
+  const { RAIZ } = lector(plantilla);
+  test.each([...ARCHIVOS_COMUNES, ...ARCHIVOS_PROPIOS[plantilla]])('existe %s', ruta => expect(existsSync(join(RAIZ, ruta))).toBe(true));
 
   test('no incluye instrucciones de Copilot: no hay revisor externo', () =>
     expect(existsSync(join(RAIZ, '.github/copilot-instructions.md'))).toBe(false));
@@ -36,7 +53,8 @@ describe('archivos de la plantilla', () => {
 });
 
 describe('marcadores', () => {
-  test('todos los marcadores usados en la plantilla son conocidos', () => {
+  test.each(PLANTILLAS)('todos los marcadores usados en %s son conocidos', plantilla => {
+    const { RAIZ, leer } = lector(plantilla);
     const usados = new Set(listar(RAIZ).flatMap(r => [...leer(r).matchAll(/__([A-Z][A-Z_]*)__/g)].map(m => m[1])));
     expect([...usados].filter(m => !MARCADORES.includes(m))).toEqual([]);
   });
@@ -58,20 +76,25 @@ describe('marcadores', () => {
     expect(renderizarPlantilla('src/__snapshots__/a.snap', {})).toBe('src/__snapshots__/a.snap'));
 });
 
-describe('configuración de la factory', () => {
+describe.each(PLANTILLAS)('configuración de la factory en %s', plantilla => {
+  const { leer } = lector(plantilla);
   test('config.json tiene las claves del plan y no hay revisor externo', () => {
     const c = JSON.parse(leer('.factory/config.json'));
-    expect(Object.keys(c).sort()).toEqual(['maxLineasDiff', 'maxRondas', 'modelos', 'revisorExterno', 'rutasSensibles', 'urlDespliegue']);
+    expect(Object.keys(c).sort()).toEqual([
+      'maxLineasDiff', 'maxRondas', 'modelos', ...(plantilla === 'web-estatica' ? [] : ['plantilla']), 'revisorExterno', 'rutasSensibles', 'urlDespliegue']);
     expect(c).toMatchObject({ rutasSensibles: [], maxLineasDiff: 400, maxRondas: 3, revisorExterno: 'ninguno',
       modelos: { planificador: 'opus', implementador: 'sonnet', revisor: 'opus' },
-      urlDespliegue: 'https://__PROPIETARIO__.github.io/__NOMBRE__/' });
+      urlDespliegue: URL_DESPLIEGUE[plantilla] });
   });
+
+  test('config.json dice qué plantilla es', () => expect(plantillaDeConfig(leer('.factory/config.json'))).toBe(plantilla));
 
   test('la persona propietaria es aprobadora desde el commit inicial', () =>
     expect(leer('.factory/aprobadoras.txt').split('\n').map(l => l.trim())).toContain('__PROPIETARIO__'));
 });
 
-describe('arnés', () => {
+describe.each(PLANTILLAS)('arnés de %s', plantilla => {
+  const { leer } = lector(plantilla);
   test('AGENTS.md tiene menos de 120 líneas', () => expect(leer('AGENTS.md').split('\n').length).toBeLessThan(120));
 
   test.each(['docs/arquitectura.md', 'docs/convenciones.md', 'docs/calidad.md', 'docs/diseno.md'])('AGENTS.md enlaza %s', doc =>
@@ -99,7 +122,8 @@ describe('arnés', () => {
   });
 });
 
-describe('flujos de la plantilla', () => {
+describe.each(PLANTILLAS)('flujos de %s', plantilla => {
+  const { leer, leerYaml } = lector(plantilla);
   test('ci.yml declara exactamente los seis checks obligatorios', () =>
     expect(Object.keys(leerYaml('.github/workflows/ci.yml').jobs).sort())
       .toEqual(['e2e', 'estatico', 'lint', 'secretos', 'tests', 'tipos']));
@@ -115,14 +139,6 @@ describe('flujos de la plantilla', () => {
   test('ci.yml exige el 80% de cobertura en las líneas del diff', () =>
     expect(leer('.github/workflows/ci.yml')).toMatch(/diff-cover .*--compare-branch=origin\/main .*--fail-under=80/));
 
-  test('desplegar.yml publica en Pages al fusionar en main o a mano, sin secretos', () => {
-    const d = leerYaml('.github/workflows/desplegar.yml');
-    expect(Object.keys(d.on).sort()).toEqual(['push', 'workflow_dispatch']);
-    expect(d.on.push.branches).toEqual(['main']);
-    expect(d.permissions).toMatchObject({ pages: 'write', 'id-token': 'write' });
-    expect(leer('.github/workflows/desplegar.yml')).not.toMatch(/secrets\./);
-  });
-
   test('factory.yml escucha los eventos del plan', () => {
     const f = leerYaml('.github/workflows/factory.yml');
     expect(Object.keys(f.on).sort()).toEqual(['issues', 'pull_request', 'pull_request_review', 'schedule', 'status', 'workflow_dispatch', 'workflow_run']);
@@ -132,7 +148,7 @@ describe('flujos de la plantilla', () => {
     expect(f.on.pull_request.types).toEqual(['opened', 'reopened', 'synchronize', 'edited', 'closed']);
     // Descartar una aprobación tiene que retirarla: si no, se fusionaría con ella.
     expect(f.on.pull_request_review.types).toEqual(['submitted', 'dismissed']);
-    expect(f.on.workflow_run).toEqual({ workflows: ['ci'], types: ['completed'] });
+    expect(f.on.workflow_run).toEqual({ workflows: FLUJOS_ESCUCHADOS[plantilla], types: ['completed'] });
     expect(f.on.schedule).toEqual([{ cron: '*/30 * * * *' }]);
     // Al encender la factory, la reconciliación se lanza a mano: GitHub no avisa al cambiar una variable. Sin entradas que leer.
     expect(f.on.workflow_dispatch).toBeNull();
@@ -188,4 +204,70 @@ describe('flujos de la plantilla', () => {
     expect(campos.map(c => c.attributes.label)).toEqual(['Qué debe hacer', 'Criterios de aceptación', 'Qué no debe tocar']);
     expect(campos.every(c => c.validations?.required === true)).toBe(true);
   });
+});
+
+test('desplegar.yml de web-estatica publica en Pages al fusionar en main o a mano, sin secretos', () => {
+  const { leer, leerYaml } = lector('web-estatica');
+  const d = leerYaml('.github/workflows/desplegar.yml');
+  expect(Object.keys(d.on).sort()).toEqual(['push', 'workflow_dispatch']);
+  expect(d.on.push.branches).toEqual(['main']);
+  expect(d.permissions).toMatchObject({ pages: 'write', 'id-token': 'write' });
+  expect(leer('.github/workflows/desplegar.yml')).not.toMatch(/secrets\./);
+});
+
+describe('reglas de arquitectura de web-servidor', () => {
+  interface Lado { path?: string | string[]; pathNot?: string | string[] }
+  const { forbidden } = createRequire(import.meta.url)('../plantillas/web-servidor/.dependency-cruiser.cjs') as
+    { forbidden: { name: string; from: Lado; to: Lado & { circular?: boolean; couldNotResolve?: boolean } }[] };
+  const alguna = (patrones: string | string[], ruta: string) => [patrones].flat().some(p => new RegExp(p).test(ruta));
+  const encaja = (l: Lado, ruta: string) => (!l.path || alguna(l.path, ruta)) && !(l.pathNot && alguna(l.pathNot, ruta));
+  // Las reglas de ciclos y de importaciones que no existen no dependen de las rutas.
+  const prohibida = (de: string, a: string) =>
+    forbidden.some(r => !r.to.circular && !r.to.couldNotResolve && encaja(r.from, de) && encaja(r.to, a));
+
+  test.each([
+    ['src/App.tsx', 'src/servidor/manejador.ts'], ['src/main.tsx', 'src/datos/visitas.ts'],
+    ['src/componentes/Lista.tsx', 'src/servidor/rutas.ts'], ['src/componentes/Lista.tsx', 'src/datos/conexion.ts'],
+    ['src/logica/fechas.ts', 'src/servidor/rutas.ts'], ['src/logica/fechas.ts', 'src/datos/conexion.ts'],
+    ['src/logica/fechas.ts', 'src/componentes/Lista.tsx'], ['src/logica/fechas.ts', 'src/App.tsx'],
+    ['src/logica/fechas.ts', 'node_modules/react/index.js'],
+    ['src/datos/visitas.ts', 'src/servidor/rutas.ts'],
+    ['src/servidor/worker.ts', 'pruebas/base.ts'], ['src/App.tsx', 'pruebas/base.ts'],
+    ['src/servidor/worker.ts', 'src/servidor/manejador.test.ts'],
+  ])('%s no puede importar %s', (de, a) => expect(prohibida(de, a)).toBe(true));
+
+  test.each([
+    ['src/servidor/worker.ts', 'src/datos/conexion.ts'], ['src/servidor/rutas.ts', 'src/logica/fechas.ts'],
+    ['src/datos/visitas.ts', 'src/logica/fechas.ts'], ['src/App.tsx', 'src/componentes/Lista.tsx'],
+    ['src/componentes/Lista.tsx', 'src/logica/fechas.ts'], ['src/logica/a.ts', 'src/logica/b.ts'],
+    ['src/servidor/manejador.test.ts', 'pruebas/base.ts'], ['pruebas/servidor.ts', 'src/servidor/manejador.ts'],
+    ['pruebas/base.ts', 'src/datos/conexion.ts'],
+  ])('%s puede importar %s', (de, a) => expect(prohibida(de, a)).toBe(false));
+});
+
+describe('copiar-plantilla', () => {
+  let dir = '';
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'plantilla-')); });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const copiar = (plantilla: Plantilla, ...mas: string[]) => spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'),
+    'scripts/cli/copiar-plantilla.ts', '--plantilla', plantilla, '--destino', dir, '--propietario', 'ana', '--nombre', 'panel',
+    '--descripcion', 'Un panel', '--repo-factory', 'software-factory', '--sha-factory', 'a'.repeat(40), ...mas], { encoding: 'utf8' });
+
+  test('con --subdominio, la dirección de web-servidor es la de su Worker', () => {
+    expect(copiar('web-servidor', '--subdominio', 'equipo').status).toBe(0);
+    expect(JSON.parse(readFileSync(join(dir, '.factory/config.json'), 'utf8')).urlDespliegue).toBe('https://panel.equipo.workers.dev/salud');
+  });
+
+  test('web-servidor sin --subdominio falla y dice qué falta', () => {
+    const r = copiar('web-servidor');
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('SUBDOMINIO');
+  });
+
+  test('web-estatica no necesita --subdominio', () => expect(copiar('web-estatica').status).toBe(0));
+});
+
+test('el CI de la factory comprueba todas las plantillas', () => {
+  const { plantilla } = parse(readFileSync('.github/workflows/ci.yml', 'utf8')).jobs;
+  expect(plantilla.strategy.matrix.include.map((m: { plantilla: string }) => m.plantilla)).toEqual([...PLANTILLAS]);
 });

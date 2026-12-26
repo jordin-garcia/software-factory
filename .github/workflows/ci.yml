@@ -28,8 +28,16 @@ jobs:
       - run: npm test
       - run: npm run flujos
 
-  # Renderiza la plantilla con valores de prueba y le pasa las comprobaciones que tendrá cada proyecto.
+  # Renderiza cada plantilla con valores de prueba y le pasa las comprobaciones que tendrá cada proyecto.
   plantilla:
+    name: plantilla ${{ matrix.plantilla }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - plantilla: web-estatica
+          - plantilla: web-servidor
+            opciones: --subdominio prueba
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,13 +49,13 @@ jobs:
           cache: npm
           cache-dependency-path: |
             package-lock.json
-            plantillas/web-estatica/package-lock.json
+            plantillas/${{ matrix.plantilla }}/package-lock.json
       - run: npm ci
       - name: Renderizar la plantilla
         run: >-
-          npx tsx scripts/cli/copiar-plantilla.ts --plantilla web-estatica --destino "$RUNNER_TEMP/plantilla"
+          npx tsx scripts/cli/copiar-plantilla.ts --plantilla ${{ matrix.plantilla }} --destino "$RUNNER_TEMP/plantilla"
           --propietario prueba --nombre proyecto-prueba --descripcion "Proyecto de prueba de la plantilla"
-          --repo-factory software-factory --sha-factory "$GITHUB_SHA"
+          --repo-factory software-factory --sha-factory "$GITHUB_SHA" ${{ matrix.opciones }}
       - run: npm ci
         working-directory: ${{ runner.temp }}/plantilla
       - run: npm run verificar

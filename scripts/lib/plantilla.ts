@@ -1,5 +1,5 @@
 /** Marcadores que puede contener una plantilla de proyecto, escritos como `__NOMBRE__`. */
-export const MARCADORES = ['PROPIETARIO', 'NOMBRE', 'DESCRIPCION', 'REPO_FACTORY', 'SHA_FACTORY'];
+export const MARCADORES = ['PROPIETARIO', 'NOMBRE', 'DESCRIPCION', 'REPO_FACTORY', 'SHA_FACTORY', 'SUBDOMINIO'];
 
 const MARCADOR = /__([A-Z][A-Z_]*)__/g;
 
