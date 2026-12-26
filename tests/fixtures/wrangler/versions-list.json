@@ -1,0 +1,91 @@
+[
+  {
+    "id": "75da683d-e6f7-49b1-9467-224d020c1842",
+    "number": 1,
+    "metadata": {
+      "created_on": "2026-12-26T06:39:02.716603Z",
+      "source": "dash",
+      "author_id": "00000000000000000000000000000000",
+      "author_email": "persona@example.com",
+      "has_preview": true
+    },
+    "annotations": {
+      "workers/triggered_by": "upload"
+    }
+  },
+  {
+    "id": "4f50cc7d-1628-4f85-b80d-a40a13189632",
+    "number": 2,
+    "metadata": {
+      "created_on": "2026-12-26T07:04:49.991829Z",
+      "source": "wrangler",
+      "author_id": "00000000000000000000000000000000",
+      "author_email": "",
+      "has_preview": true
+    },
+    "annotations": {
+      "workers/message": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "workers/triggered_by": "version_upload"
+    }
+  },
+  {
+    "id": "35619bfc-4824-4510-9862-2b8a66fd20f9",
+    "number": 3,
+    "metadata": {
+      "created_on": "2026-12-26T07:04:54.269062Z",
+      "source": "wrangler",
+      "author_id": "00000000000000000000000000000000",
+      "author_email": "",
+      "has_preview": true
+    },
+    "annotations": {
+      "workers/message": "cccccccccccccccccccccccccccccccccccccccc",
+      "workers/triggered_by": "version_upload"
+    }
+  },
+  {
+    "id": "29de9802-6861-40b8-92be-a28a25435810",
+    "number": 4,
+    "metadata": {
+      "created_on": "2026-12-26T07:06:10.384475Z",
+      "source": "wrangler",
+      "author_id": "00000000000000000000000000000000",
+      "author_email": "",
+      "has_preview": true
+    },
+    "annotations": {
+      "workers/message": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "workers/triggered_by": "version_upload"
+    }
+  },
+  {
+    "id": "073464f2-39f4-45dd-8042-785e69cb2249",
+    "number": 5,
+    "metadata": {
+      "created_on": "2026-12-26T07:06:33.772258Z",
+      "source": "wrangler",
+      "author_id": "00000000000000000000000000000000",
+      "author_email": "",
+      "has_preview": true
+    },
+    "annotations": {
+      "workers/message": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "workers/triggered_by": "version_upload"
+    }
+  },
+  {
+    "id": "276a5302-f7db-4aa7-afdb-423acd98f806",
+    "number": 6,
+    "metadata": {
+      "created_on": "2026-12-26T07:07:08.674055Z",
+      "source": "wrangler",
+      "author_id": "00000000000000000000000000000000",
+      "author_email": "",
+      "has_preview": true
+    },
+    "annotations": {
+      "workers/message": "cccccccccccccccccccccccccccccccccccccccc",
+      "workers/triggered_by": "version_upload"
+    }
+  }
+]

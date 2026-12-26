@@ -871,6 +871,39 @@ No se verificó en vivo:
 
 Los permisos no cambian: el trabajo `registrar` sigue con `contents: write` y nada más.
 
+## Workers y Neon (fase 4, 2026-12-26)
+
+Tarea 1 del [plan de la plantilla con servidor](superpowers/plans/2026-12-25-web-con-servidor.md). Se probó desde GitHub Actions, en el repositorio público y desechable `supuestos-servidor`, con un token de cuenta de Cloudflare de rol `Editor` solo sobre el Worker `supuestos-pruebas` y una clave de Neon limitada a un proyecto. Los enlaces a los runs dejarán de funcionar cuando se borre el repositorio.
+
+**Todos los supuestos se cumplen: no hace falta ninguna de las alternativas de la especificación.**
+
+| Supuesto | Resultado |
+|---|---|
+| El entorno `vista-previa` da los secretos a un PR, también al cerrarlo, y no a otra rama | Sí. El PR los recibió al abrirse y al cerrarse; en la rama `otra`, GitHub rechazó el trabajo ([run](https://github.com/jordin-garcia/supuestos-servidor/actions/runs/51912999827)). El fork no se probó: no hay segunda cuenta |
+| `Editor` basta para crear y borrar vistas previas | Sí, con `wrangler preview` y `wrangler preview delete` ([run](https://github.com/jordin-garcia/supuestos-servidor/actions/runs/51913142181)) |
+| Cada vista previa recibe su secreto y su variable | Sí, con `--secrets-file` y `--var` |
+| `Editor` basta para desplegar y volver atrás | Sí. `versions list --json` trae el mensaje de cada versión, y los secretos se conservan al desplegar sin ellos y al volver atrás |
+| Una rama de Neon con cómputo se crea por la API y da su conexión directa | Sí, en menos de 2 segundos |
+| `aplicacion` lee y escribe, y no cambia el esquema | Sí: `42501` al crear una tabla, al borrarla y al leer `factory.migraciones` |
+| 500 peticiones de 50 filas, 10 a la vez, no agotan la CPU (error 1102) | Ningún 1102 en dos pasadas. En la segunda, 500 de 500 correctas, con mediana de 48 ms y máximo de 166 ms. En la primera, 16 de 500 las contestó la versión anterior del Worker |
+
+Además se probó `aplicarMigraciones` por primera vez en un Postgres real de Neon, con un dueño que no es superusuario:
+
+- Sin el usuario `aplicacion`, falla antes de tocar nada. Con él, aplica las migraciones y repetir no hace nada.
+- Con dos despliegues a la vez, uno aplica y el otro falla con «hay otro despliegue aplicando migraciones».
+
+**Lo que no se esperaba:**
+
+- **La versión anterior del Worker sigue contestando un rato.** Después de la primera respuesta de la versión nueva llegaron respuestas de la anterior, mezcladas, hasta 17,7 segundos más tarde. Pasó en unos despliegues sí y en otros no. Solo se midió desde un runner, así que no es un máximo. Una sola respuesta buena de `/salud` no demuestra que la versión nueva esté en todas partes, y durante el relevo conviven dos versiones del código sobre la misma base.
+- **`wrangler preview` exige un bloque `previews` en la configuración**, aunque esté vacío. Sin él termina con código 1.
+- **`wrangler preview` publica en Cloudflare el mensaje del último commit y la dirección del repositorio**, que lee de git por su cuenta.
+- **`versions list` va de la más antigua a la más nueva**, y la versión creada en el panel no tiene mensaje.
+- **Borrar una vista previa que no existe** termina con código 1 y `Preview not found. [code: 10025]` en la salida de error.
+- **El proyecto nuevo de Neon usa Postgres 18.7**, no 17. `squawk.toml` dice `17.0`; en una prueba pequeña, Squawk dio lo mismo con `18.0`.
+- **Las variables del entorno se ven en el registro público de cada run** (identificador de cuenta, subdominio y proyecto de Neon). No son credenciales.
+
+Las cuatro salidas de Wrangler, sin identificadores de cuenta, están en `tests/fixtures/wrangler/`.
+
 ## Restos de los experimentos
 
 Estado tras la limpieza del 2026-11-26:

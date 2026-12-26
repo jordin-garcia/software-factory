@@ -395,6 +395,8 @@ Otro test comprueba que ningún trabajo sin `environment` menciona `secrets.` y 
 - Si otro despliegue tiene el bloqueo de las migraciones, falla sin esperar: por eso los flujos llevan `concurrency`.
 - El verificador solo cuenta las ejecuciones por `push` de `desplegar.yml` y espera 15 minutos: tras un fallo se relanza esa misma ejecución, no una nueva con `workflow_dispatch`.
 - Fijar `timeout-minutes` en cada trabajo.
+- Tras desplegar, la versión anterior del Worker siguió contestando hasta 17,7 segundos después de la primera respuesta buena ([supuestos](../../supuestos.md#workers-y-neon-fase-4-2026-12-26)). `esperarSalud` no se fía de una sola: da por bueno el despliegue cuando `/salud` lleva 30 segundos seguidos contestando bien y con el commit nuevo, y una respuesta de otra versión reinicia la cuenta. El límite de 120 segundos no cambia.
+- `versions list --json` va de la más antigua a la más nueva. La versión creada en el panel no tiene `annotations["workers/message"]`: su commit es `null`.
 
 ### Tarea 7: Vista previa por PR
 
@@ -451,6 +453,9 @@ expect(desplegar.if).toContain('github.event.pull_request.head.repo.full_name ==
 - `sentenciasRol(clave)` y las migraciones van con el mismo usuario: si no, `aplicarMigraciones` falla y lo dice. La clave son 64 hexadecimales en minúscula.
 - Basta una llamada a `aplicarMigraciones`, con la carpeta de la fusión del PR.
 - El flujo y su trabajo final se llaman `vista-previa`.
+- La configuración necesita el bloque `previews`, aunque esté vacío: sin él, `wrangler preview` falla.
+- Una vista previa inexistente da código 1 y `[code: 10025]` en la salida de error: `esVistaPreviaInexistente` busca ese código, no el texto.
+- `wrangler preview` lee de git el mensaje del último commit y lo manda a Cloudflare: pasar `--message` con el commit.
 
 ### Tarea 8: Crear proyectos con la plantilla nueva
 
@@ -491,6 +496,7 @@ test('nuevo-proyecto ofrece las plantillas conocidas, con web-estatica por defec
 - Documentar el orden de una excepción: primero se fusiona en `main` por la salida de emergencia y después se actualiza la rama del PR.
 - `actualizar-despachador` solo actualiza `factory.yml`: explicar cómo llevar a mano a un proyecto los arreglos de `.github/despliegue/`.
 - `README.md` solo nombra `web-estatica`.
+- Los proyectos nuevos de Neon usan Postgres 18: revisar el `pg_version` de `squawk.toml`, que dice `17.0`.
 
 ### Tarea 9: Probar la base con un proyecto real
 

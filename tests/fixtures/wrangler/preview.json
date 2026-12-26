@@ -1,0 +1,79 @@
+{
+  "preview": {
+    "id": "06b327758bc7472dab2b157c9ef1774b",
+    "slug": "pr-1",
+    "name": "pr-1",
+    "tags": [],
+    "observability": {
+      "enabled": false,
+      "head_sampling_rate": 1,
+      "redact_query_string": false,
+      "logs": {
+        "enabled": false,
+        "head_sampling_rate": 1,
+        "invocation_logs": true,
+        "persist": true,
+        "destinations": []
+      },
+      "traces": {
+        "enabled": false,
+        "head_sampling_rate": 1,
+        "persist": true,
+        "destinations": []
+      }
+    },
+    "logpush": false,
+    "tail_consumers": [],
+    "urls": [
+      "https://pr-1-supuestos-pruebas.ejemplo.workers.dev"
+    ],
+    "created_on": "2026-12-26T07:06:03.714332Z",
+    "updated_on": "2026-12-26T07:06:03.714332Z",
+    "deployed_on": null
+  },
+  "deployment": {
+    "id": "170d5c1f-5a8d-4ca1-ad96-8e91e8af021d",
+    "number": 1,
+    "startup_time_ms": 13,
+    "compatibility_date": "2026-12-01",
+    "main_module": "index.js",
+    "annotations": {
+      "workers/commit_sha": "6cc2213143e6054b6311c7ff7d221768d1c8227c",
+      "workers/message": "Medir el relevo de versiones y añadir el bloque previews",
+      "workers/repository_url": "https://github.com/jordin-garcia/supuestos-servidor",
+      "workers/tag": "6cc2213",
+      "workers/triggered_by": "create_preview_deployment_api"
+    },
+    "usage_model": "standard",
+    "urls": [
+      "https://170d5c1f-supuestos-pruebas.ejemplo.workers.dev"
+    ],
+    "source": "wrangler",
+    "created_on": "2026-12-26T07:06:04.706184Z",
+    "env": {
+      "BASE_URL": {
+        "type": "secret_text"
+      },
+      "COMMIT": {
+        "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "plain_text"
+      },
+      "MARCA": {
+        "type": "secret_text"
+      }
+    },
+    "assets": {
+      "config": {
+        "html_handling": "auto-trailing-slash",
+        "not_found_handling": "single-page-application",
+        "run_worker_first": [
+          "/api/*",
+          "/salud"
+        ],
+        "base_path": "/"
+      }
+    },
+    "author_id": "00000000000000000000000000000000",
+    "author_email": ""
+  }
+}

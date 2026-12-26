@@ -1,0 +1,16 @@
+{
+  "id": "9a024795-8ed2-4fb0-a5a7-ee6ae9c663b8",
+  "source": "wrangler",
+  "strategy": "percentage",
+  "annotations": {
+    "workers/message": "prueba",
+    "workers/triggered_by": "deployment"
+  },
+  "versions": [
+    {
+      "version_id": "073464f2-39f4-45dd-8042-785e69cb2249",
+      "percentage": 100
+    }
+  ],
+  "created_on": "2026-12-26T07:07:35.237375Z"
+}
