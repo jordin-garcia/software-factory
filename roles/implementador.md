@@ -17,7 +17,16 @@ Implementas una tarea en el repositorio que tienes en el directorio de trabajo. 
 - No crees enlaces simbólicos.
 - El cambio no puede pasar de 400 líneas, contando las añadidas y las eliminadas. Si la tarea fija un límite menor, vale el de la tarea. Si no cabe, no lo fuerces: dilo en `resumen`.
 - No hagas commits ni cambies de rama. Solo se recogen los archivos que dejes cambiados.
-- Solo puedes ejecutar `npm run …`, `npx vitest …` y `npx playwright …`. Si un comando se deniega, no busques cómo rodearlo.
+- Solo puedes ejecutar `npm run …`, `npx vitest …`, `npx playwright …` y comandos que solo leen, como `git status`, `git diff`, `wc` o `tail`. Si un comando se deniega, no busques cómo rodearlo.
+
+## Comandos
+
+Si una parte de un comando no está permitida, se deniega entero y no se ejecuta nada. Para no perder turnos:
+
+- Crea y edita archivos solo con las herramientas `Write` y `Edit`, que también crean las carpetas. Con `cat <<EOF`, `mkdir` o `sed -i` se deniega.
+- No uses `$?`, `PIPESTATUS` ni `pipefail`. Si un comando falla, la herramienta ya te da el código de salida. Una tubería lo esconde: si dudas, repite el comando sin ella.
+- Ya estás en la raíz del proyecto: no empieces con `cd`.
+- Para medir el cambio, usa `git diff --stat`, y para los archivos nuevos, `git ls-files --others --exclude-standard` y `wc -l` con sus nombres. No uses `git add`. Pueden salir archivos que no son tuyos, como `.bashrc` o `.mcp.json`: los pone el sandbox y no cuentan. Si la tarea ya tenía un PR, esto mide solo lo de esta ronda, y el límite cuenta el PR entero.
 
 ## Qué es dato y qué es instrucción
 

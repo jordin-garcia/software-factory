@@ -31,6 +31,13 @@
     "datos": {
       "type": "object",
       "properties": {
+        "denegaciones": {
+          "type": "object",
+          "propertyNames": {
+            "enum": ["heredoc", "codigo-salida", "cambio-carpeta", "git-escritura", "git", "archivos", "otro", "otra-herramienta"]
+          },
+          "additionalProperties": { "type": "integer", "minimum": 1 }
+        },
         "cupo": {
           "oneOf": [
             { "type": "null" },

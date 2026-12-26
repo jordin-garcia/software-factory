@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { Ajv } from 'ajv';
 import { describe, expect, test } from 'vitest';
+import { TIPOS_DENEGACION } from '../scripts/lib/denegaciones.js';
 import {
   type EventoStream, type ResultadoAgente, clasificarSalida, construirResumen, contarHerramientas, extraerCupo,
   extraerResultado, leerStream, necesitaOperadora,
@@ -187,6 +188,9 @@ describe('construirResumen', () => {
   test('guarda el cupo en datos', () =>
     expect(resumen.datos?.cupo).toMatchObject({ cincoHoras: 0.13, sieteDias: 0.22 }));
 
+  test('guarda en datos cuántas denegaciones hubo de cada tipo', () =>
+    expect(resumen.datos?.denegaciones).toEqual({ heredoc: 1 }));
+
   test('sin evento de cupo, datos.cupo es null y se conservan los demás datos', () =>
     expect(construirResumen({ base, eventos: conEsquema, resultado: 'termino', estadoResultante: 'x', datos: { pr: 4 } }).datos)
       .toEqual({ pr: 4, cupo: null }));
@@ -206,6 +210,14 @@ describe('construirResumen', () => {
 describe('esquema del resumen', () => {
   const esquema = JSON.parse(readFileSync('esquemas/resumen-ejecucion.schema.json', 'utf8'));
   const validar = new Ajv({ allErrors: true }).compile(esquema);
+
+  test('solo acepta denegaciones de la lista', () => {
+    const con = (denegaciones: unknown) => validar({ ...resumen(), datos: { denegaciones } });
+    expect(esquema.properties.datos.properties.denegaciones?.propertyNames.enum).toEqual(TIPOS_DENEGACION);
+    expect(con({ heredoc: 1 })).toBe(true);
+    expect(con({ 'texto del agente': 1 })).toBe(false);
+    expect(con({ heredoc: 'texto del agente' })).toBe(false);
+  });
 
   test('acepta los resúmenes que se construyen', () => {
     expect(validar(resumen())).toBe(true);

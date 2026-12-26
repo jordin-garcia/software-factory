@@ -1,4 +1,5 @@
 import { type ArchivoCambiado, type ConfigClasificador, clasificarDiff, rutasProhibidas } from './clasificador.js';
+import { tipoDeDenegacion } from './denegaciones.js';
 import type { EventoStream } from './resumen.js';
 import type { Resultado } from './tipos.js';
 
@@ -170,7 +171,7 @@ export function reducirEventos(eventos: EventoStream[]): EventoStream[] {
       const denegados = Array.isArray(e.permission_denials) ? e.permission_denials.filter(esObjeto) : [];
       return [{
         type: 'result', ...solo(e, ['num_turns', 'total_cost_usd', 'is_error', 'terminal_reason', 'api_error_status']),
-        permission_denials: denegados.map(d => solo(d, ['tool_name'])),
+        permission_denials: denegados.map(d => ({ ...solo(d, ['tool_name']), tipo: tipoDeDenegacion(d) })),
       }];
     }
     return [];

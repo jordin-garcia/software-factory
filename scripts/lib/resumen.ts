@@ -1,3 +1,4 @@
+import { contarDenegaciones } from './denegaciones.js';
 import type { Resultado, ResumenEjecucion } from './tipos.js';
 
 /** Una línea de la salida `stream-json` de Claude Code. */
@@ -140,6 +141,7 @@ export function construirResumen(p: {
   if (Number.isNaN(inicio) || Number.isNaN(fin)) throw new Error('Fecha de inicio o fin inválida');
   if (fin < inicio) throw new Error('La ejecución termina antes de empezar');
   const r = extraerResultado(p.eventos);
+  const denegaciones = contarDenegaciones(p.eventos);
   return {
     ...p.base,
     duracionSeg: Math.round((fin - inicio) / 1000),
@@ -149,6 +151,9 @@ export function construirResumen(p: {
     costoEstimadoUsd: r?.costoEstimadoUsd ?? null,
     herramientas: contarHerramientas(p.eventos),
     permisosDenegados: r?.permisosDenegados ?? [],
-    datos: { ...p.datos, cupo: extraerCupo(p.eventos) },
+    datos: {
+      ...p.datos, cupo: extraerCupo(p.eventos),
+      ...(Object.keys(denegaciones).length > 0 ? { denegaciones } : {}),
+    },
   };
 }

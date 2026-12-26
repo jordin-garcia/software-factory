@@ -194,6 +194,9 @@ describe('reducirEventos', () => {
     expect(extraerResultado(reducidos)!.texto).toBe('');
   });
 
+  test('de una orden denegada solo conserva el tipo', () =>
+    expect(reducidos.find(e => e.type === 'result')!.permission_denials).toEqual([{ tool_name: 'Bash', tipo: 'heredoc' }]));
+
   test('el resumen construido con ellos es el mismo', () => {
     const p = {
       base: {

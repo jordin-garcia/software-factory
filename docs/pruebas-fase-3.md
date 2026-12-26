@@ -218,6 +218,6 @@ La persona operadora aprobó la especificación y el plan. Los siete PR los revi
 
 ### Lo que queda sin resolver
 
-- El implementador tuvo `Bash` denegado de 1 a 4 veces en sus 10 ejecuciones. Por lo que cuenta en los PR #40 y #45, algunas veces intentaba `git diff` para medir el tamaño del cambio y ver el código de salida de una orden. No puede medir el límite de 300 líneas y lo estima.
+- El implementador tuvo `Bash` denegado de 1 a 4 veces en sus 10 ejecuciones. Por lo que cuenta en los PR #40 y #45, algunas veces intentaba `git diff` para medir el tamaño del cambio y ver el código de salida de una orden. No puede medir el límite de 300 líneas y lo estima. (Investigado el 2026-12-25: `git diff --stat` solo sí se permite; se deniega al combinarlo con `git add` o `cd`. Lo demás eran archivos creados con heredoc y `echo $?`. Se corrigieron las instrucciones del rol y se registra el tipo de cada denegación; falta verlo en una ejecución real.)
 - Los datos de `raw.githubusercontent.com` pueden llegar con hasta 5 minutos de retraso, así que «Métricas» va algo por detrás de la línea.
 - Las animaciones siguen sin verse en el panel publicado con un agente trabajando, y no se ha probado en Firefox ni en Safari.

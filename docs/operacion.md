@@ -285,6 +285,8 @@ El índice completo, una entrada por ejecución, está en `ejecuciones/indice.js
 - **El archivo solo se reescribe cuando entra una entrada nueva.** Si cambia la fórmula, no se actualiza hasta la siguiente.
 - **`metricas.json` no trae el cupo**, aunque la respuesta 2 de la persona operadora y la Tarea 19 lo preveían ([supuestos.md](supuestos.md#respuestas-de-la-persona-operadora-2026-11-26)). Queda pendiente. La utilización de las ventanas de 5 horas y 7 días está en `datos.cupo` de cada entrada del índice. Se mide al empezar cada rol, no lo que gasta, y la contamina el uso interactivo de la misma cuenta.
 
+**Permisos denegados.** `permisosDenegados` de cada entrada del índice dice qué herramienta se denegó, y `datos.denegaciones`, cuántas veces de cada tipo: `heredoc`, `codigo-salida`, `cambio-carpeta`, `git-escritura`, `git`, `archivos`, `otro` y `otra-herramienta`. Solo está si hubo alguna. La orden no se guarda, porque el índice es público. Si una orden encaja en varios tipos, cuenta en el primero de esa lista.
+
 ## Revisor externo
 
 El hueco está vacío: `"revisorExterno": "ninguno"` en `.factory/config.json`, y `REVISORES` en `scripts/lib/revisor-externo/indice.ts` no tiene ninguno. Copilot del plan de estudiante no revisa PR: acepta la petición y no hace nada ([supuestos.md, supuesto 3](supuestos.md#resumen)).
