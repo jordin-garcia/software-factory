@@ -1,13 +1,16 @@
 import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync, sign } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer as servidorHttp, type RequestListener, type Server as ServidorHttp } from 'node:http';
 import { createServer, Socket, type AddressInfo, type Server } from 'node:net';
-import { resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { createSecureContext, getCACertificates, setDefaultCACertificates, TLSSocket } from 'node:tls';
 import { inspect } from 'node:util';
 import { PGlite } from '@electric-sql/pglite';
 import { setTimeout as esperar } from 'node:timers/promises';
-import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
-import { conPg, ErrorBase, requeridas } from '../plantillas/web-servidor/.github/despliegue/lib/io.ts';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { conPg, ErrorBase, pedirSalud, requeridas, revisarArtefacto } from '../plantillas/web-servidor/.github/despliegue/lib/io.ts';
 import { aplicarMigraciones } from '../plantillas/web-servidor/.github/despliegue/lib/migraciones.ts';
 import { sentenciasRol } from '../plantillas/web-servidor/.github/despliegue/lib/rol.ts';
 
@@ -297,6 +300,92 @@ describe('conPg', () => {
     expect(error.message).toMatch(/^La dirección de la base no es válida/);
     sinDatos(error);
   });
+});
+
+describe('revisarArtefacto', () => {
+  let dir = '';
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'artefacto-'));
+    mkdirSync(join(dir, 'bueno/servidor'), { recursive: true });
+    mkdirSync(join(dir, 'bueno/interfaz/assets'), { recursive: true });
+    writeFileSync(join(dir, 'bueno/servidor/index.js'), '');
+    writeFileSync(join(dir, 'bueno/interfaz/index.html'), '');
+    writeFileSync(join(dir, 'secreto'), PRIVADO);
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const en = (ruta: string) => join(dir, 'bueno', ruta);
+
+  test('acepta una compilación normal', () => expect(() => revisarArtefacto(join(dir, 'bueno'))).not.toThrow());
+
+  test('rechaza un enlace simbólico a un archivo, a cualquier profundidad', () => {
+    symlinkSync(join(dir, 'secreto'), en('interfaz/assets/a.txt'));
+    expect(() => revisarArtefacto(join(dir, 'bueno'))).toThrow(/interfaz\/assets\/a\.txt/);
+  });
+
+  test.each(['servidor/index.js', 'interfaz'])('rechaza que %s sea un enlace', ruta => {
+    rmSync(en(ruta), { recursive: true });
+    symlinkSync(ruta === 'interfaz' ? dir : join(dir, 'secreto'), en(ruta));
+    expect(() => revisarArtefacto(join(dir, 'bueno'))).toThrow(ruta);
+  });
+
+  test('rechaza que la carpeta entera sea un enlace', () => {
+    symlinkSync(join(dir, 'bueno'), join(dir, 'enlace'));
+    expect(() => revisarArtefacto(join(dir, 'enlace'))).toThrow();
+  });
+
+  test.skipIf(process.platform === 'win32')('rechaza lo que no es un archivo ni una carpeta', () => {
+    expect(spawnSync('mkfifo', [en('interfaz/tubo')]).status).toBe(0);
+    expect(() => revisarArtefacto(join(dir, 'bueno'))).toThrow('interfaz/tubo');
+  });
+
+  test.each(['servidor/index.js', 'interfaz'])('rechaza que falte %s', ruta => {
+    rmSync(en(ruta), { recursive: true });
+    expect(() => revisarArtefacto(join(dir, 'bueno'))).toThrow(ruta);
+  });
+
+  test('rechaza que el servidor sea una carpeta y la interfaz un archivo', () => {
+    rmSync(en('servidor/index.js'));
+    mkdirSync(en('servidor/index.js'));
+    expect(() => revisarArtefacto(join(dir, 'bueno'))).toThrow('servidor/index.js');
+  });
+
+  // El nombre lo elige el código que compila: con un salto de línea podría escribir órdenes para el runner en el registro.
+  test.skipIf(process.platform === 'win32')('un nombre con saltos de línea sale en una sola línea', () => {
+    symlinkSync('x', en('interfaz/a\n::error::b'));
+    expect(() => revisarArtefacto(join(dir, 'bueno'))).toThrow(/^.*$/);
+  });
+});
+
+describe('pedirSalud', () => {
+  let web: ServidorHttp | undefined;
+  afterEach(() => { web?.closeAllConnections(); web?.close(); });
+  const servir = async (atender: RequestListener) => {
+    web = servidorHttp(atender);
+    await new Promise<void>(listo => { web!.listen(0, '127.0.0.1', listo); });
+    return `http://127.0.0.1:${(web.address() as AddressInfo).port}/salud`;
+  };
+  const COMMIT = 'a'.repeat(40);
+
+  test.each([200, 503])('devuelve el estado %i y el commit', async estado => {
+    const url = await servir((_, r) => { r.writeHead(estado).end(JSON.stringify({ commit: COMMIT })); });
+    expect(await pedirSalud(url)).toEqual({ estado, commit: COMMIT });
+  });
+
+  test.each(['<html>', 'null', '{}', '{"commit":7}', `{"commit":"${PRIVADO}"}`])('sin un commit que se entienda, es null: %s', async cuerpo => {
+    const url = await servir((_, r) => { r.end(cuerpo); });
+    expect(await pedirSalud(url)).toEqual({ estado: 200, commit: null });
+  });
+
+  test('no sigue las redirecciones', async () => {
+    const url = await servir((p, r) => { if (p.url === '/salud') r.writeHead(302, { location: '/otra' }).end(); else r.end(JSON.stringify({ commit: COMMIT })); });
+    expect(await pedirSalud(url)).toEqual({ estado: 302, commit: null });
+  });
+
+  test.each<[string, RequestListener]>([
+    ['no contesta', () => {}],
+    ['se queda a medias', (_, r) => { r.writeHead(200).write(`{"commit":"${COMMIT}"`); }],
+    ['corta la conexión', (_, r) => { r.destroy(); }],
+  ])('si el servidor %s, devuelve null', async (_, atender) => expect(await pedirSalud(await servir(atender), 200)).toBeNull());
 });
 
 test('node puede cargar los módulos sin compilar', () => {

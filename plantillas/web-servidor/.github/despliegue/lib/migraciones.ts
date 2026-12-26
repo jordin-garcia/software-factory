@@ -180,15 +180,15 @@ function modoDe(datos: Stats): string {
 export function leerMigraciones(dir: string): Migracion[] {
   const carpeta = lstatSync(dir, { throwIfNoEntry: false });
   if (!carpeta) return [];
-  if (!carpeta.isDirectory()) throw new Error('migraciones no es una carpeta normal');
+  if (!carpeta.isDirectory()) throw new ErrorMigracion('migraciones no es una carpeta normal');
   const nombres = readdirSync(dir).sort();
   const problemas = revisarArbol([], nombres.map(n => ({ ruta: CARPETA + n, modo: modoDe(lstatSync(join(dir, n))), blob: '' })));
-  if (problemas.length > 0) throw new Error(problemas.join('\n'));
+  if (problemas.length > 0) throw new ErrorMigracion(problemas.join('\n'));
   return nombres.map(nombre => {
     try {
       return { nombre, sql: new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(join(dir, nombre))) };
     } catch {
-      throw new Error(`${nombre}: no es texto UTF-8 o no se puede leer`);
+      throw new ErrorMigracion(`${nombre}: no es texto UTF-8 o no se puede leer`);
     }
   });
 }

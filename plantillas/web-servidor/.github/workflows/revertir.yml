@@ -1,0 +1,49 @@
+name: revertir
+
+# Vuelve a una versión anterior de la aplicación y comprueba /salud. Si no está sana, deja la que había. No toca la base.
+# La siguiente fusión en main vuelve a desplegar main: hay que corregir el fallo antes.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Identificador de la versión. Vacío, la anterior a la activa, que puede ser una que ya falló.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: produccion
+  cancel-in-progress: false
+
+jobs:
+  revertir:
+    runs-on: ubuntu-latest
+    environment: produccion
+    # De sobra para comprobar la versión elegida y volver a la que había.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/despliegue
+            migraciones
+          # El modo cono traería también los archivos de la raíz, y su package.json puede hacer que npm instale otras dependencias.
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          # Por defecto puede usar la caché de npm, según el package.json de la raíz. No se descarga, pero así no depende de eso.
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+        working-directory: .github/despliegue
+      - run: node revertir.ts
+        working-directory: .github/despliegue
+        env:
+          WORKER: __NOMBRE__
+          VERSION: ${{ inputs.version }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_SUBDOMINIO: ${{ vars.CLOUDFLARE_SUBDOMINIO }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

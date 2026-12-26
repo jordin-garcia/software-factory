@@ -1,0 +1,78 @@
+name: desplegar
+
+# Al fusionar en main: aplica las migraciones, publica en Cloudflare y comprueba /salud. Si algo va mal, vuelve a la versión anterior.
+# Tras un fallo se relanza esa misma ejecución: la factory no cuenta las lanzadas a mano.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: produccion
+  cancel-in-progress: false
+
+jobs:
+  # Ejecuta código del proyecto: no tiene secretos.
+  compilar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Comprobar que no hay enlaces simbólicos
+        run: test -z "$(find dist -type l)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist
+          if-no-files-found: error
+          include-hidden-files: true
+          overwrite: true
+
+  # Tiene los secretos: no ejecuta nada del proyecto. La compilación y las migraciones son datos.
+  publicar:
+    needs: compilar
+    runs-on: ubuntu-latest
+    environment: produccion
+    # De sobra para migrar, comprobar y volver atrás: cortarlo a mitad dejaría publicada una versión mala.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/despliegue
+            migraciones
+          # El modo cono traería también los archivos de la raíz, y su package.json puede hacer que npm instale otras dependencias.
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          # Por defecto puede usar la caché de npm, según el package.json de la raíz. No se descarga, pero así no depende de eso.
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: ${{ runner.temp }}/artefacto
+      - run: npm ci --ignore-scripts
+        working-directory: .github/despliegue
+      - run: node desplegar.ts
+        working-directory: .github/despliegue
+        env:
+          WORKER: __NOMBRE__
+          COMMIT: ${{ github.sha }}
+          ARTEFACTO: ${{ runner.temp }}/artefacto
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_SUBDOMINIO: ${{ vars.CLOUDFLARE_SUBDOMINIO }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BASE_MIGRACION_URL: ${{ secrets.BASE_MIGRACION_URL }}

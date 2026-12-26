@@ -35,7 +35,7 @@ Las carpetas se crean cuando hacen falta.
 - La dirección tiene que coincidir entera: no hay partes variables, y `DELETE /api/tareas/3` da 404. Los identificadores van en la consulta (`/api/tareas?id=3`) o en el cuerpo.
 - Una ruta recibe la `Request` y la conexión y devuelve una `Response` en JSON. Valida lo que llega de fuera. Si lanza, quien llama recibe un 500 sin detalles, y en el registro quedan solo la ruta y el código SQLSTATE o el nombre del error.
 - El servidor corre en Cloudflare Workers: no puede importar módulos de Node, y `npm run build` falla si lo hace. Cada petición tiene 10 ms de CPU; esperar a la base no cuenta.
-- `/salud` responde 200 con el commit desplegado, o 503 si la base no contesta. El despliegue depende de ella: no se cambia.
+- `/salud` responde 200 con el commit desplegado, o 503 si la base no contesta. El despliegue depende de ella: no se cambia. Si tras publicar no contesta 200 con el commit nuevo durante 30 segundos seguidos, en un máximo de 2 minutos, el flujo `desplegar` vuelve solo a la versión anterior. Mientras tanto pueden contestar las dos versiones.
 
 ## Datos
 

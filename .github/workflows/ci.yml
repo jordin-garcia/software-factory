@@ -89,3 +89,16 @@ jobs:
       - name: actionlint sobre los flujos renderizados
         run: actionlint .github/workflows/*.yml
         working-directory: ${{ runner.temp }}/plantilla
+      # Al final: instala en la plantilla otras dependencias, que las comprobaciones de arriba no deben mirar.
+      - name: Los scripts de despliegue dicen qué credenciales faltan
+        if: matrix.plantilla == 'web-servidor'
+        working-directory: ${{ runner.temp }}/plantilla/.github/despliegue
+        run: |
+          npm ci --ignore-scripts
+          for script in desplegar revertir; do
+            codigo=0
+            salida=$(GITHUB_STEP_SUMMARY='' node "$script.ts") || codigo=$?
+            echo "$salida"
+            test "$codigo" -eq 1
+            grep -q 'Faltan estas variables o secretos: .*CLOUDFLARE_API_TOKEN' <<< "$salida"
+          done
