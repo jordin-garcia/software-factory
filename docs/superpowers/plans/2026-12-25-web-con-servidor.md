@@ -386,6 +386,16 @@ Otro test comprueba que ningún trabajo sin `environment` menciona `secrets.` y 
 - [ ] **Step 7:** En el CI de la factory, ejecutar cada script sin credenciales. Expected: termina con código 1 y la lista de las que faltan. Comprueba también que `node` los ejecuta sin compilar.
 - [ ] **Step 8:** Run. Expected: PASS. Commit `feat: desplegar con comprobación de salud y revertir`.
 
+**Notas de lo ya construido**
+
+- `leerMigraciones` devuelve `[]` si la carpeta no existe. La ruta se resuelve con `import.meta.dirname` y se prueba en un test: con una ruta mala, el primer despliegue saldría en verde sin aplicar nada.
+- `/salud` hace `select 1`: no demuestra que haya tablas ni permisos.
+- Solo se publica el `message` de `ErrorMigracion`, de `ErrorBase` y de los errores propios. De un error desconocido, nunca.
+- `revertir` no llama a `aplicarMigraciones`, que con una carpeta más antigua que la base falla a propósito.
+- Si otro despliegue tiene el bloqueo de las migraciones, falla sin esperar: por eso los flujos llevan `concurrency`.
+- El verificador solo cuenta las ejecuciones por `push` de `desplegar.yml` y espera 15 minutos: tras un fallo se relanza esa misma ejecución, no una nueva con `workflow_dispatch`.
+- Fijar `timeout-minutes` en cada trabajo.
+
 ### Tarea 7: Vista previa por PR
 
 **Files:**
@@ -434,6 +444,14 @@ expect(desplegar.if).toContain('github.event.pull_request.head.repo.full_name ==
 - [ ] **Step 5:** Escribir `limpiar-vistas-previas.yml`: `pull_request` (`closed`) para ese PR y `schedule` diario para los que queden. Va aparte porque, al cerrarse el PR, dentro de `vista-previa.yml` publicaría un check saltado. Los dos usan `concurrency` por número de PR, sin cancelar. Solo lee los PR abiertos con `pull-requests: read`.
 - [ ] **Step 6:** Run. Expected: PASS. Commit `feat: vista previa por PR con su propia base`.
 
+**Notas de lo ya construido**
+
+- A Neon se le pide la conexión directa: `conPg` rechaza la del agrupador (`-pooler`).
+- `conPg` no reintenta los errores 28xxx ni 3D000. Si la rama o el usuario tardan en estar listos, hay que esperar antes, con la API.
+- `sentenciasRol(clave)` y las migraciones van con el mismo usuario: si no, `aplicarMigraciones` falla y lo dice. La clave son 64 hexadecimales en minúscula.
+- Basta una llamada a `aplicarMigraciones`, con la carpeta de la fusión del PR.
+- El flujo y su trabajo final se llaman `vista-previa`.
+
 ### Tarea 8: Crear proyectos con la plantilla nueva
 
 **Files:**
@@ -465,6 +483,14 @@ test('nuevo-proyecto ofrece las plantillas conocidas, con web-estatica por defec
 - [ ] **Step 3:** Implementar. Con `web-servidor`, `crear-proyecto.ts` exige `CLOUDFLARE_ACCOUNT_ID` y `CLOUDFLARE_SUBDOMINIO` y las copia como variables, da `SUBDOMINIO` a la plantilla, crea los entornos con sus reglas de rama, no activa Pages y protege `main` con `checksObligatorios`. Los entornos se crean antes de subir el código. Relanzar con otra plantilla un proyecto ya registrado lanza un error.
 - [ ] **Step 4:** Documentar: crear, rotar y revocar cada credencial; el SQL exacto de `sentenciasRol` para producción; revertir; qué hacer si falla una migración; escribir una excepción por la salida de emergencia; y que un `revertir` en espera puede cancelarlo una fusión posterior, así que hay que comprobar que terminó.
 - [ ] **Step 5:** Run `npm test`, `npm run tipos`. Expected: PASS. Commit `feat: crear proyectos con servidor y base de datos`.
+
+**Notas de lo ya construido**
+
+- Pasar la plantilla a `validarNombreProyecto`, `checksObligatorios`, `copiarPlantilla` (con `SUBDOMINIO`) y al registro de proyectos.
+- Documentar que `aplicacion` se crea con SQL y no en la consola de Neon, con el mismo usuario y la misma base que `BASE_MIGRACION_URL`, que es la dirección directa. Al de la consola lo rechaza `aplicarMigraciones`, porque pertenece a `neon_superuser`.
+- Documentar el orden de una excepción: primero se fusiona en `main` por la salida de emergencia y después se actualiza la rama del PR.
+- `actualizar-despachador` solo actualiza `factory.yml`: explicar cómo llevar a mano a un proyecto los arreglos de `.github/despliegue/`.
+- `README.md` solo nombra `web-estatica`.
 
 ### Tarea 9: Probar la base con un proyecto real
 

@@ -705,7 +705,7 @@ Como en las tareas anteriores, **no se puede demostrar que los de lectura sean l
   - Falla cerrado. Que el de `main` no publicara nada en ese caso lo evitaría, pero dejaría la decisión solo en manos del commit nuevo. Queda para decidir.
 - **El commit nuevo se juzga a sí mismo.** La puerta no comprueba que el commit de la rama esté en `main` de la factory: solo lo comprueba `actualizar-despachador`. Abrir uno a mano exige que el PR lo abra la aplicación, y su clave es un secreto del repositorio que ya tiene quien tiene escritura.
 - **`pull_request` no corre si el PR tiene conflictos.** Uno con conflictos no se puede fusionar, y la subida que los resuelve lanza la puerta. Lo único que se pierde es tapar `ANTERIOR` en esa subida.
-- **Hoy solo hay una plantilla.** La puerta lee la de `web-estatica`. Si no la puede leer, lo dice en el registro y solo admite el cambio de commit.
+- **La puerta lee la plantilla que dice el `.factory/config.json` del proyecto.** Cuando se escribió esto solo existía `web-estatica`; desde el 2026-12-25 está también `web-servidor`. Si no la puede leer, lo dice en el registro y solo admite el cambio de commit.
 
 **Tests, mutaciones y revisión.** Una revisión con contexto limpio, en solo lectura, no encontró ninguna forma de aprobar lo que no se debe. Señaló cuatro cosas, ya resueltas:
 
