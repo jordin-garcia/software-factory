@@ -3,7 +3,7 @@ import { clasificarDiff } from '../scripts/lib/clasificador.js';
 import { leerAprobadoras } from '../scripts/lib/config.js';
 import { comentarioTransicion } from '../scripts/lib/estados.js';
 import type { CheckRun, EstadoCommit, PrAbierto, Revision } from '../scripts/lib/github.js';
-import { CHECKS_OBLIGATORIOS, ID_APP_GITHUB_ACTIONS } from '../scripts/lib/proyecto.js';
+import { ID_APP_GITHUB_ACTIONS, PLANTILLAS, checksObligatorios } from '../scripts/lib/proyecto.js';
 import {
   type EntradaPuerta, type RevisionHumana, comentariosDeVuelta, diffCompleto, elegirPr, esActualizacion, esPlantillaDespachador, estadosDeChecks, evaluarPuerta, fechasDeVuelta, hayAprobacion, hayPeticionNueva, ramaAtendida,
   resumenClasificador, revisionesHumanas, sinLasDeOtraBase, soloTocaFactoryYml, soloVistas, tituloAprobacion, tituloPrevio, veredictoDe, vueltasPosibles,
@@ -272,9 +272,10 @@ describe('estadosDeChecks', () => {
     expect(de(run({ id: 1, suite: 1, conclusion: 'failure' }), run({ id: 2, suite: 2, estado: 'queued' }))).toEqual({ tests: 'failure' });
     expect(de(run({ id: 1, suite: 1 }), run({ id: 2, suite: 2 }))).toEqual({ tests: 'success' });
   });
-  test('los obligatorios salen todos', () => {
-    const runs = CHECKS_OBLIGATORIOS.map((nombre, i) => run({ id: i, nombre, app: nombre.startsWith('factory/') ? APP : ID_APP_GITHUB_ACTIONS }));
-    expect(Object.keys(estadosDeChecks(runs, CHECKS_OBLIGATORIOS, APP))).toEqual(CHECKS_OBLIGATORIOS);
+  test.each(PLANTILLAS)('los obligatorios de %s salen todos', plantilla => {
+    const obligatorios = checksObligatorios(plantilla);
+    const runs = obligatorios.map((nombre, i) => run({ id: i, nombre, app: nombre.startsWith('factory/') ? APP : ID_APP_GITHUB_ACTIONS }));
+    expect(Object.keys(estadosDeChecks(runs, obligatorios, APP))).toEqual(obligatorios);
   });
 });
 

@@ -1,4 +1,21 @@
 import type { ConfigClasificador } from './clasificador.js';
+import { type Plantilla, validarPlantilla } from './proyecto.js';
+
+/**
+ * La plantilla del proyecto, de la clave `plantilla` de `.factory/config.json`. Sin la clave es web-estatica: los proyectos de antes no la
+ * tienen. Si la configuración falta, no se entiende o nombra otra cosa, lanza: no se adivina qué checks exigir.
+ */
+export function plantillaDeConfig(contenido: string | null): Plantilla {
+  try {
+    const v: unknown = JSON.parse(contenido ?? '');
+    if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new Error('No es un objeto');
+    const { plantilla = 'web-estatica' } = v as { plantilla?: unknown };
+    if (typeof plantilla !== 'string') throw new Error('La plantilla no es un texto');
+    return validarPlantilla(plantilla);
+  } catch {
+    throw new Error('.factory/config.json no es una configuración válida');
+  }
+}
 
 /** La parte de `.factory/config.json` que usa el clasificador. Si falta o no se entiende, lanza: no se publica sin límites. */
 export function leerConfig(contenido: string | null): ConfigClasificador {

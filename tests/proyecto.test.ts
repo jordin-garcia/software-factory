@@ -2,19 +2,21 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { parse } from 'yaml';
 import {
-  CHECKS_OBLIGATORIOS,
   ID_APP_GITHUB_ACTIONS,
   type Proyecto,
   actualizarShaDespachador,
   agregarAlRegistro,
+  checksObligatorios,
   cuerpoIssueInicial,
   plantillaFactoryYml,
   proteccionRama,
   rutaFactoryYmlPlantilla,
   validarDescripcion,
   validarNombreProyecto,
+  validarPlantilla,
   validarSha,
 } from '../scripts/lib/proyecto.js';
+import { plantillaDeConfig } from '../scripts/lib/config.js';
 
 const SHA_A = 'a'.repeat(40);
 const SHA_B = 'b'.repeat(40);
@@ -30,6 +32,31 @@ describe('validarNombreProyecto', () => {
 
   test('rechaza un nombre ya registrado', () =>
     expect(() => validarNombreProyecto('panel', [{ nombre: 'panel' } as Proyecto])).toThrow(/ya existe/));
+});
+
+describe('las plantillas', () => {
+  test('web-servidor añade dos checks y web-estatica conserva los suyos', () => {
+    expect(checksObligatorios('web-estatica')).toEqual(
+      ['tipos', 'lint', 'tests', 'e2e', 'estatico', 'secretos', 'factory/clasificador', 'factory/aprobacion']);
+    expect(checksObligatorios('web-servidor')).toEqual([...checksObligatorios('web-estatica'), 'migraciones', 'vista-previa']);
+  });
+
+  test('el nombre de web-servidor admite 40 caracteres', () => {
+    expect(() => validarNombreProyecto('a'.repeat(40), [], 'web-servidor')).not.toThrow();
+    expect(() => validarNombreProyecto('a'.repeat(41), [], 'web-servidor')).toThrow(/40/);
+    expect(() => validarNombreProyecto('a'.repeat(60), [], 'web-estatica')).not.toThrow();
+  });
+
+  test.each(['web-estatica', 'web-servidor'])('%s es una plantilla', p => expect(validarPlantilla(p)).toBe(p));
+  test.each(['../otra', '', 'Web-Servidor', 'toString'])('la plantilla desconocida %j lanza', p =>
+    expect(() => validarPlantilla(p)).toThrow(/plantilla/));
+});
+
+describe('plantillaDeConfig', () => {
+  test('sin la clave, el proyecto es web-estatica', () => expect(plantillaDeConfig('{}')).toBe('web-estatica'));
+  test('con la clave, la que diga', () => expect(plantillaDeConfig('{"plantilla":"web-servidor"}')).toBe('web-servidor'));
+  test.each([null, '', '{', 'null', '[]', '3', '{"plantilla":"otra"}', '{"plantilla":7}', '{"plantilla":null}', '{"plantilla":["web-servidor"]}'])(
+    'una configuración que no vale (%j) lanza', c => expect(() => plantillaDeConfig(c)).toThrow(/config/));
 });
 
 describe('validarDescripcion', () => {
@@ -56,36 +83,38 @@ describe('agregarAlRegistro', () => {
 });
 
 describe('proteccionRama', () => {
+  const CHECKS = checksObligatorios('web-estatica');
+
   test('la protección aplica a administradores y no exige revisiones de GitHub', () => {
-    const p = proteccionRama(CHECKS_OBLIGATORIOS, 123) as any;
+    const p = proteccionRama(CHECKS, 123) as any;
     expect(p.enforce_admins).toBe(true);
     expect(p.required_pull_request_reviews).toBeNull();
     expect(p.required_status_checks.strict).toBe(true);
   });
 
   test('los dos checks de la factory quedan atados a la aplicación', () => {
-    const p = proteccionRama(CHECKS_OBLIGATORIOS, 123) as any;
+    const p = proteccionRama(CHECKS, 123) as any;
     const ch = p.required_status_checks.checks.filter((c: any) => c.context.startsWith('factory/'));
     expect(ch).toHaveLength(2);
     expect(ch.every((c: any) => c.app_id === 123)).toBe(true);
   });
 
   test('los checks de ci quedan atados a GitHub Actions', () => {
-    const p = proteccionRama(CHECKS_OBLIGATORIOS, 123) as any;
+    const p = proteccionRama(CHECKS, 123) as any;
     const ch = p.required_status_checks.checks.filter((c: any) => !c.context.startsWith('factory/'));
     expect(ch).toHaveLength(6);
     expect(ch.every((c: any) => c.app_id === ID_APP_GITHUB_ACTIONS)).toBe(true);
   });
 
   test('no se puede forzar el push ni borrar la rama', () => {
-    const p = proteccionRama(CHECKS_OBLIGATORIOS, 123) as any;
+    const p = proteccionRama(CHECKS, 123) as any;
     expect(p.allow_force_pushes).toBe(false);
     expect(p.allow_deletions).toBe(false);
   });
 
   test('los checks de ci son exactamente los trabajos del ci.yml de la plantilla', () => {
     const ci = parse(readFileSync('plantillas/web-estatica/.github/workflows/ci.yml', 'utf8'));
-    expect(CHECKS_OBLIGATORIOS.filter(c => !c.startsWith('factory/')).sort()).toEqual(Object.keys(ci.jobs).sort());
+    expect(CHECKS.filter(c => !c.startsWith('factory/')).sort()).toEqual(Object.keys(ci.jobs).sort());
   });
 });
 

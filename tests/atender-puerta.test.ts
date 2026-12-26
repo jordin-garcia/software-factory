@@ -499,6 +499,32 @@ describe('la configuración de main', () => {
   });
 });
 
+describe('la plantilla del proyecto', () => {
+  const conPlantilla = (plantilla: string) => ({ ...falso().e.main, [CONFIG]: JSON.stringify({ plantilla, rutasSensibles: [], maxLineasDiff: 10 }) });
+
+  test('en web-servidor no se delega sin vista-previa ni migraciones', async () => {
+    for (const falta of [['vista-previa', 'migraciones'], ['vista-previa'], ['migraciones']]) {
+      const checks = [...falso().e.checks, ...['vista-previa', 'migraciones'].filter(c => !falta.includes(c)).map((c, i) => verde(c, 10 + i))];
+      const f = falso({ main: conPlantilla('web-servidor'), checks });
+      expect((await f.atender({ delegada: true })).conclusion).toBe('pending');
+      expect(f.llamadas).not.toContain('factory/aprobacion success');
+    }
+  });
+
+  test('en web-servidor se delega con los dos en verde', async () => {
+    const checks = [...falso().e.checks, verde('vista-previa', 10), verde('migraciones', 11)];
+    const f = falso({ main: conPlantilla('web-servidor'), checks });
+    expect(await f.atender({ delegada: true })).toMatchObject({ conclusion: 'success', registro: { datos: { via: 'delegada' } } });
+  });
+
+  test('una plantilla desconocida en config.json impide aprobar', async () => {
+    const f = falso({ main: conPlantilla('../otra'), revisiones: [aprueba] });
+    expect(await f.atender({ delegada: true })).toMatchObject({ pr: 12, conclusion: 'failure', registro: null });
+    expect([f.aprobacion(), f.clasificador()]).toEqual(['failure', 'failure']);
+    expect(f.llamadas).not.toContain('factory/aprobacion success');
+  });
+});
+
 describe('el diff', () => {
   test.each([
     ['faltan archivos', { total: 2 }], ['sobran archivos', { total: 0 }], ['no hay archivos', { total: 0, archivos: [] }],
@@ -1096,19 +1122,26 @@ describe('las actualizaciones del despachador', () => {
 
     test('la aprueba una persona aunque cambie más que el commit', async () => {
       const f = con({ ...conPlantilla, archivos: [fijarPlantilla], revisiones: [aprueba] });
-      expect(await f.atender({ plantilla: PLANTILLA })).toEqual({ pr: 12, conclusion: 'success', motivo: 'lo aprobó una persona', registro: null });
+      expect(await f.atender({ leerPlantilla: () => PLANTILLA })).toEqual({ pr: 12, conclusion: 'success', motivo: 'lo aprobó una persona', registro: null });
       expect(f.ultimo('factory/clasificador')!.titulo).toBe('Riesgo alto');
+    });
+    test('un PR del despachador se compara con la plantilla del proyecto', async () => {
+      const main = { ...conPlantilla.main, [CONFIG]: JSON.stringify({ plantilla: 'web-servidor', rutasSensibles: [], maxLineasDiff: 10 }) };
+      const f = con({ ...conPlantilla, main, archivos: [fijarPlantilla], revisiones: [aprueba] });
+      const pedidas = new Set<string>();
+      expect((await f.atender({ leerPlantilla: p => { pedidas.add(p); return PLANTILLA; } })).conclusion).toBe('success');
+      expect([...pedidas]).toEqual(['web-servidor']);
     });
     test('sin aprobación, espera', async () => {
       const f = con({ ...conPlantilla, archivos: [fijarPlantilla] });
-      expect((await f.atender({ plantilla: PLANTILLA })).conclusion).toBe('pending');
+      expect((await f.atender({ leerPlantilla: () => PLANTILLA })).conclusion).toBe('pending');
     });
     test.each([
       ['no tiene la plantilla', undefined], ['su plantilla es otra', PLANTILLA.replace('pull_request:', 'pull_request_target:')],
       ['su plantilla no se puede renderizar', `${PLANTILLA}# __NOMBRE__\n`],
     ])('si la puerta %s, no la aprueba nadie', async (_, plantilla) => {
       const f = con({ ...conPlantilla, archivos: [fijarPlantilla], revisiones: [aprueba] });
-      await f.atender({ plantilla });
+      await f.atender({ leerPlantilla: plantilla === undefined ? undefined : () => plantilla });
       expect(f.llamadas).not.toContain('factory/aprobacion success');
       expect(f.aprobacion()).toBe('failure');
       // Si lo evalúa el despachador de main y la plantilla cambió, que se entienda por qué: lo aprueba el del commit nuevo.
@@ -1122,7 +1155,7 @@ describe('las actualizaciones del despachador', () => {
       ['la abrió una persona', { prs: [unPr({ rama: DESPACHADOR, autor: 'eva' })] }],
     ] as [string, Partial<Estado>][])('si %s, no la aprueba nadie', async (_, p) => {
       const f = con({ ...conPlantilla, archivos: [fijarPlantilla], ...p, revisiones: [aprueba] });
-      await f.atender({ plantilla: PLANTILLA });
+      await f.atender({ leerPlantilla: () => PLANTILLA });
       expect(f.llamadas).not.toContain('factory/aprobacion success');
     });
   });

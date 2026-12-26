@@ -1,10 +1,10 @@
 // La puerta de aprobación de un commit. Recibe el cliente, para poder probarla con uno falso. No clona ni ejecuta nada del PR: lo lee
 // todo por la API, y la configuración siempre de main.
 import { clasificarDiff } from '../lib/clasificador.js';
-import { leerAprobadoras, leerConfig } from '../lib/config.js';
+import { leerAprobadoras, leerConfig, plantillaDeConfig } from '../lib/config.js';
 import { comentarioTransicion, leerEstado, tipoPorEstado } from '../lib/estados.js';
 import type { ClienteGitHub, Issue } from '../lib/github.js';
-import { CHECKS_OBLIGATORIOS, ID_APP_GITHUB_ACTIONS } from '../lib/proyecto.js';
+import { ID_APP_GITHUB_ACTIONS, type Plantilla, checksObligatorios } from '../lib/proyecto.js';
 import {
   CAMBIOS, CHECK_APROBACION, CHECK_CLASIFICADOR, type Conclusion, type DecisionPuerta, ESPERANDO, type EntradaPuerta, type RamaAtendida,
   RUTA_FACTORY, type TextoCheck, comentariosDeVuelta, diffCompleto, elegirPr, esActualizacion, esPlantillaDespachador, estadosDeChecks, evaluarPuerta, fechasDeVuelta, hayAprobacion, hayPeticionNueva,
@@ -30,8 +30,8 @@ export interface EntradaAtender {
   sha: string; repo: string; appLogin: string; appId: number; delegada: boolean;
   /** La cabeza anterior de la rama, si el evento es una subida. */
   anterior?: string;
-  /** El factory.yml de la plantilla de esta misma versión de la factory, sin renderizar. Sin él, un PR del despachador solo puede cambiar el commit. */
-  plantilla?: string | null;
+  /** El factory.yml de una plantilla en esta misma versión de la factory, sin renderizar. Sin él, un PR del despachador solo puede cambiar el commit. */
+  leerPlantilla?: (p: Plantilla) => string | null;
   /** Para no esperar de verdad en los tests. */
   esperar?: (ms: number) => Promise<void>;
 }
@@ -222,10 +222,12 @@ async function evaluar(gh: ClienteGitHub, p: EntradaAtender, de: {
   const puestas = de.tarea ? await gh.vecesPuesta(de.tarea.issue, CAMBIOS) : [];
   const estados = await gh.leerEstados(p.sha);
   const contenido = { config: await gh.leerArchivo('.factory/config.json', MAIN), lista: await gh.leerArchivo('.factory/aprobadoras.txt', MAIN) };
+  // La del proyecto según su main, no la de proyectos.json: el proyecto usa la factory en un commit anterior a su propio registro.
+  const plantilla = entender(() => plantillaDeConfig(contenido.config));
   // De la rama solo se lee esto, y solo para compararlo con lo de main y con la plantilla.
   const actualiza = de.rama.tipo !== 'despachador' || await (async () => {
     const [enMain, enRama] = [await gh.leerArchivo(RUTA_FACTORY, MAIN), await gh.leerArchivo(RUTA_FACTORY, p.sha)];
-    return esActualizacion(enMain, enRama, de.nombreRama) || esPlantillaDespachador(enMain, enRama, de.nombreRama, p.plantilla ?? null);
+    return esActualizacion(enMain, enRama, de.nombreRama) || esPlantillaDespachador(enMain, enRama, de.nombreRama, (plantilla && p.leerPlantilla?.(plantilla)) ?? null);
   })();
   const archivos = await gh.leerArchivosPr(de.pr);
   // Las revisiones, al final: son lo que puede cambiar en cualquier momento.
@@ -241,7 +243,7 @@ async function evaluar(gh: ClienteGitHub, p: EntradaAtender, de: {
     const conSalida = `${motivo} ${REPETIR}`;
     return { ...impedida(de.pr, conSalida, 'failure'), clasificador: texto('failure', 'No se puede clasificar', conSalida) };
   };
-  if (!config) return impedir('.factory/config.json falta en main o no se entiende.');
+  if (!config || !plantilla) return impedir('.factory/config.json falta en main o no se entiende.');
   if (!lista) return impedir('.factory/aprobadoras.txt falta en main, está vacío o no se entiende.');
   if (!diffCompleto(archivos, de.total)) return impedir('No se puede saber el diff entero.');
   if (!actualiza || (de.rama.tipo === 'despachador' && !soloTocaFactoryYml(archivos))) {
@@ -261,11 +263,12 @@ async function evaluar(gh: ClienteGitHub, p: EntradaAtender, de: {
   const lanzan: typeof puestas = [];
   for (const x of puestas) if (puedeEscribir(await permisoDe(x.actor))) lanzan.push(x);
   const clasificador = resumenClasificador(clasificacion, config.maxLineasDiff);
+  const obligatorios = checksObligatorios(plantilla);
   const entrada: EntradaPuerta = {
     riesgo: clasificacion.riesgo, excedeMaximo: clasificacion.excedeMaximo, shaCabeza: p.sha, autorPr: de.autor,
     // El del clasificador lo acaba de calcular esta ejecución: no se lee el publicado.
-    checks: { ...estadosDeChecks(checks, CHECKS_OBLIGATORIOS, p.appId), [CHECK_CLASIFICADOR]: clasificador.conclusion },
-    checksRequeridos: CHECKS_OBLIGATORIOS, veredictoRevisor: veredictoDe(estados, p.appLogin), revisiones, aprobadoras,
+    checks: { ...estadosDeChecks(checks, obligatorios, p.appId), [CHECK_CLASIFICADOR]: clasificador.conclusion },
+    checksRequeridos: obligatorios, veredictoRevisor: veredictoDe(estados, p.appLogin), revisiones, aprobadoras,
     delegada: p.delegada && de.rama.tipo === 'tarea', estadoTarea: de.tarea?.estado ?? null,
     vueltas: fechasDeVuelta(comentarios, puestas, p.appLogin), vueltasPosibles: vueltasPosibles(comentarios, lanzan, p.appLogin),
   };

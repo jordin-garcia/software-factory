@@ -9,7 +9,7 @@ import { parseArgs } from 'node:util';
 import { Octokit } from '@octokit/rest';
 import { ETIQUETAS } from '../lib/estados.js';
 import {
-  CHECKS_OBLIGATORIOS, type Proyecto, agregarAlRegistro, cuerpoIssueInicial, proteccionRama,
+  type Proyecto, agregarAlRegistro, checksObligatorios, cuerpoIssueInicial, proteccionRama,
   validarDescripcion, validarNombreProyecto, validarSha,
 } from '../lib/proyecto.js';
 import { entornoGit, git } from './git-io.js';
@@ -178,7 +178,7 @@ await gh.rest.repos.update({
 // El tipo de Octokit aún exige `contexts`, que está obsoleto; la API acepta `checks` con `app_id` (supuesto 8).
 type CuerpoProteccion = Parameters<typeof gh.rest.repos.updateBranchProtection>[0];
 await gh.rest.repos.updateBranchProtection(
-  { ...base, branch: 'main', ...proteccionRama(CHECKS_OBLIGATORIOS, appId) } as CuerpoProteccion,
+  { ...base, branch: 'main', ...proteccionRama(checksObligatorios(PLANTILLA), appId) } as CuerpoProteccion,
 );
 paso('Fusión automática activada y main protegida');
 
