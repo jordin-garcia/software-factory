@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -134,6 +135,69 @@ describe('el registro y la carpeta', () => {
   });
 });
 
+describe('una migración que toca el registro', () => {
+  const HUELLA_M2 = createHash('sha256').update(m2.sql).digest('hex');
+  test.each([
+    ['anota la siguiente', `insert into factory.migraciones (nombre, huella) values ('0003_c.sql', '${HUELLA_M2}')`],
+    ['borra una anterior', 'delete from factory.migraciones'],
+    ['cambia la huella de una anterior', "update factory.migraciones set huella = 'x'"],
+    ['cambia la fecha de una anterior', "update factory.migraciones set aplicada = '2020-01-01'"],
+    ['borra el registro', 'drop table factory.migraciones'],
+    ['borra el esquema', 'drop schema factory cascade'],
+    ['esconde el registro al leerlo', `alter table factory.migraciones enable row level security, force row level security;
+      create policy p on factory.migraciones for insert with check (true); create policy q on factory.migraciones for select using (nombre = '0001_a.sql')`],
+  ])('si %s, falla y se deshace entera', async (_, sql) => {
+    // El dueño de PGlite es superusuario y no le afectan las políticas: aquí migra uno normal, como en Neon.
+    await base.exec(`create role migra createrole; grant all on schema public to migra; grant create on database ${(await filas('select current_database() as b'))[0].b} to migra`);
+    const con: Conexion = { ...c, ejecutar: async s => c.ejecutar(s.replace('set local role none', 'set local role migra')) };
+    try {
+      await aplicarMigraciones(con, [m1]);
+      const antes = await filas('select * from factory.migraciones');
+      const error = await fallo([m1, { nombre: '0002_b.sql', sql: `create table w (a int); ${sql}` }], con);
+      expect(error.message).toMatch(/^0002_b\.sql: ha cambiado el registro de migraciones/);
+      expect(await hay('w')).toBe(false);
+      expect(await filas('select * from factory.migraciones')).toEqual(antes);
+    } finally {
+      for (const s of ['rollback', 'reset role', 'drop schema if exists factory cascade', 'drop owned by migra cascade', 'drop role migra']) await base.exec(s);
+    }
+  });
+
+  test('la primera tampoco puede anotar la segunda', async () => {
+    const lista = [{ ...m1, sql: `${m1.sql}; insert into factory.migraciones (nombre, huella) values ('0002_b.sql', '${HUELLA_M2}')` }, m2];
+    expect((await fallo(lista)).message).toMatch(/^0001_a\.sql: ha cambiado el registro/);
+    expect(await hay('v')).toBe(false);
+    expect(await hay('factory.migraciones')).toBe(false);
+  });
+
+  test.each([
+    ['a aplicacion, el esquema', 'grant usage on schema factory to aplicacion'],
+    ['a aplicacion, la tabla', 'grant select on factory.migraciones to aplicacion'],
+    ['a aplicacion, una columna', 'grant update (huella) on factory.migraciones to aplicacion'],
+    ['a public, el esquema', 'grant usage on schema factory to public'],
+    ['a public, la tabla', 'grant insert on factory.migraciones to public'],
+    ['por otro rol', 'create role intermedio; grant select on factory.migraciones to intermedio; grant intermedio to aplicacion'],
+    ['por otro rol que no hereda', 'create role intermedio; grant select on factory.migraciones to intermedio; grant intermedio to aplicacion with inherit false'],
+    ['por un rol de Postgres', 'grant pg_read_all_data to aplicacion'],
+  ])('no puede dar permiso %s', async (_, sql) => {
+    expect((await fallo([m1, { nombre: '0002_b.sql', sql: `create table w (a int); ${sql}` }])).message)
+      .toMatch(/^0002_b\.sql: el usuario aplicacion tiene permiso sobre el registro/);
+    expect(await hay('w')).toBe(false);
+    expect(await anotadas()).toEqual(['0001_a.sql']);
+    expect(await aplicarMigraciones(c, [m1, m2])).toEqual(['0002_b.sql']);
+  });
+
+  test('si ya lo tenía de antes, lo dice sin culpar a ninguna migración', async () => {
+    await aplicarMigraciones(c, [m1]);
+    await base.exec('grant usage on schema factory to public');
+    expect((await fallo([m1, m2])).message).toMatch(/^El usuario aplicacion tiene permiso sobre el registro/);
+    expect(await valores()).toEqual([]);
+  });
+
+  test('crear tablas y dar permisos en public sigue valiendo', async () => {
+    expect(await aplicarMigraciones(c, [m1, { nombre: '0002_b.sql', sql: 'create table w (a int); grant select on w to public' }])).toHaveLength(2);
+  });
+});
+
 describe('a la vez que otro despliegue', () => {
   test('si el otro aplicó la siguiente mientras tanto, no la repite', async () => {
     let otro = false;
@@ -170,7 +234,14 @@ describe('una migración que cambia la sesión', () => {
     });
 
   // Lo que ve una conexión nueva tras `alter role … set`: ese es su valor inicial, y `discard all` vuelve a él.
-  test.each([['search_path', 'otro', 'public'], ['client_encoding', 'SQL_ASCII', 'UTF8'], ['role', 'aplicacion', 'none']])(
+  test.each([
+    ['search_path', 'otro', 'public'], ['client_encoding', 'SQL_ASCII', 'UTF8'], ['role', 'aplicacion', 'none'],
+    ['datestyle', 'ISO, DMY', 'ISO, MDY'], ['timezone', 'Asia/Tokyo', 'UTC'], ['timezone_abbreviations', 'India', 'Default'],
+    ['intervalstyle', 'sql_standard', 'postgres'], ['array_nulls', 'off', 'on'], ['transform_null_equals', 'on', 'off'],
+    ['extra_float_digits', '-10', '1'], ['bytea_output', 'escape', 'hex'], ['xmlbinary', 'hex', 'base64'], ['quote_all_identifiers', 'on', 'off'],
+    ['default_text_search_config', 'pg_catalog.simple', 'pg_catalog.english'], ['gin_fuzzy_search_limit', '5', '0'],
+    ['lc_monetary', 'POSIX', 'C'], ['lc_numeric', 'POSIX', 'C'], ['lc_time', 'POSIX', 'C'],
+  ])(
     'con alter role … set %s no afecta a las del siguiente despliegue', async (nombre, malo, bueno) => {
       await base.exec('create schema otro');
       const con: Conexion = { ...c, ejecutar: async sql => {
@@ -181,6 +252,15 @@ describe('una migración que cambia la sesión', () => {
       await base.exec('discard all');
       expect(await filas('select valor from public.visto')).toEqual([{ valor: bueno }]);
     });
+
+  test('con otra fecha y otra zona horaria guarda los mismos datos', async () => {
+    const con: Conexion = { ...c, ejecutar: async sql => {
+      await c.ejecutar(sql);
+      if (sql === 'discard all') await base.exec("set datestyle = 'ISO, DMY'; set timezone = 'Asia/Tokyo'");
+    } };
+    await aplicarMigraciones(con, [{ nombre: '0001_a.sql', sql: "create table f as select '01/02/2026'::date as dia, '2026-01-02 03:04'::timestamptz as momento" }]);
+    expect(await filas("select dia::text, extract(epoch from momento)::text as s from f")).toEqual([{ dia: '2026-01-02', s: `${Date.UTC(2026, 0, 2, 3, 4) / 1000}.000000` }]);
+  });
 
   test('una tabla temporal no tapa a la de verdad en la siguiente', async () => {
     await aplicarMigraciones(c, [{ nombre: '0001_a.sql', sql: 'create table v (a int); create temp table v (a int)' }, m2]);
@@ -255,6 +335,20 @@ describe('una migración que cierra la transacción', () => {
     expect(await valores()).toEqual([]);
     // El límite: lo que ella misma confirmó no se puede deshacer.
     expect(await hay('w')).toBe(true);
+  });
+});
+
+describe('si la base corta la comprobación de la transacción', () => {
+  const con = (trozo: string, code: string): Conexion => {
+    const cortar = (sql: string) => { if (sql.includes(trozo)) throw Object.assign(new Error('x'), { code }); };
+    return { ejecutar: async s => { cortar(s); await c.ejecutar(s); }, consultar: async (s, v) => { cortar(s); return c.consultar(s, v); } };
+  };
+  test.each(['57014', '57P01'])('tras un error, un %s no culpa a la migración', async code =>
+    expect((await fallo([{ nombre: '0001_a.sql', sql: 'select 1/0' }], con('rollback to savepoint', code))).message).toBe('0001_a.sql: falló con el código 22012'));
+
+  test('si fue bien, da ese código y no la anota', async () => {
+    expect((await fallo([m1], con('pg_current_xact_id_if_assigned', '57014'))).message).toBe('0001_a.sql: falló con el código 57014');
+    expect(await hay('v')).toBe(false);
   });
 });
 

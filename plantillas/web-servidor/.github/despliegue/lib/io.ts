@@ -42,9 +42,17 @@ function explicarConexion(error: unknown): { codigo: string | null; motivo: stri
  * `uselibpqcompat=true`, dejará de hacerlo en la versión 9 y escribe un aviso).
  */
 function leerDireccion(url: string): pg.ClientConfig {
-  let u: URL | null = null;
+  const datos = separar(url);
+  if (!datos) throw new ErrorBase('La dirección de la base no es válida. Debe ser postgresql://usuario:contraseña@servidor/base, con los símbolos de la contraseña codificados');
+  if (/^[^.]*-pooler/i.test(datos.host)) {
+    throw new ErrorBase('La dirección de la base es la del agrupador de conexiones. Usa la conexión directa de Neon: en su consola, desactiva «Connection pooling» y copia la dirección, sin «-pooler»');
+  }
+  return datos;
+}
+
+function separar(url: string) {
   try {
-    u = new URL(url);
+    const u = new URL(url);
     const datos = {
       host: u.hostname.replace(/^\[(.+)\]$/, '$1'), port: Number(u.port || 5432),
       user: decodeURIComponent(u.username), password: decodeURIComponent(u.password), database: decodeURIComponent(u.pathname.slice(1)),
@@ -53,23 +61,25 @@ function leerDireccion(url: string): pg.ClientConfig {
   } catch {
     // El error de `URL` lleva dentro la dirección.
   }
-  throw new ErrorBase('La dirección de la base no es válida. Debe ser postgresql://usuario:contraseña@servidor/base, con los símbolos de la contraseña codificados');
+  return null;
 }
 
 const LIMITE_CONEXION_MS = 15_000;
 const LIMITE_CIERRE_MS = 2_000;
+/** Sin él, el sistema espera horas antes de comprobar si una conexión callada sigue viva. */
+const COMPROBAR_VIVA_MS = 10_000;
 
 /**
  * Conecta, llama a `hacer` y cierra siempre. Solo reintenta la conexión, porque la base puede estar dormida: nunca `hacer`.
- * Siempre va por TLS y comprueba el certificado. Para migrar, la dirección debe ser la directa de Neon, sin `-pooler`:
- * el motivo está en `aplicarMigraciones`.
+ * Siempre va por TLS y comprueba el certificado. Rechaza el agrupador de Neon (`-pooler`): el motivo está en `aplicarMigraciones`.
  */
 export async function conPg<T>(url: string, hacer: (c: Conexion) => Promise<T>, { intentos = 5, esperaMs = 3000 } = {}): Promise<T> {
   const datos = leerDireccion(url);
   for (let intento = 1; ; intento++) {
     const socket = new Socket();
     const cliente = new pg.Client({
-      ...datos, ssl: { rejectUnauthorized: true }, stream: () => socket, connectionTimeoutMillis: LIMITE_CONEXION_MS, keepAlive: true,
+      ...datos, ssl: { rejectUnauthorized: true }, stream: () => socket, connectionTimeoutMillis: LIMITE_CONEXION_MS,
+      keepAlive: true, keepAliveInitialDelayMillis: COMPROBAR_VIVA_MS,
     });
     // Sin esto, perder la conexión sin una consulta en marcha tira el proceso y escribe el error entero.
     cliente.on('error', () => {});

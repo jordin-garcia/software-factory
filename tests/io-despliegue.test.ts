@@ -1,14 +1,18 @@
 import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { createServer, type AddressInfo, type Server, type Socket } from 'node:net';
+import { createServer, Socket, type AddressInfo, type Server } from 'node:net';
 import { resolve } from 'node:path';
 import { createSecureContext, getCACertificates, setDefaultCACertificates, TLSSocket } from 'node:tls';
 import { inspect } from 'node:util';
 import { PGlite } from '@electric-sql/pglite';
+import { setTimeout as esperar } from 'node:timers/promises';
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 import { conPg, ErrorBase, requeridas } from '../plantillas/web-servidor/.github/despliegue/lib/io.ts';
 import { aplicarMigraciones } from '../plantillas/web-servidor/.github/despliegue/lib/migraciones.ts';
 import { sentenciasRol } from '../plantillas/web-servidor/.github/despliegue/lib/rol.ts';
+
+// Solo se vigila: espera de verdad salvo donde un test diga otra cosa.
+vi.mock('node:timers/promises', async original => { const real = await original<typeof import('node:timers/promises')>(); return { ...real, setTimeout: vi.fn(real.setTimeout) }; });
 
 describe('requeridas', () => {
   afterEach(() => vi.unstubAllEnvs());
@@ -60,7 +64,7 @@ const errorPg = (codigo: string) => mensaje('E', Buffer.from(
 interface Falso { url: string; conexiones: number; abiertas: Set<Socket>; mensajes: string[] }
 let servidores: Server[] = [];
 /** Un servidor con el principio del protocolo de Postgres. Sin `tls`, contesta que no lo admite. */
-async function servidor(p: { arrancar?: (intento: number) => Buffer | null; atender?: (m: Buffer) => Promise<Buffer | null> | Buffer | null; tls?: boolean }): Promise<Falso> {
+async function servidor(p: { arrancar?: (intento: number) => Buffer | null; atender?: (m: Buffer) => Promise<Buffer | null> | Buffer | null; cortar?: boolean; tls?: boolean }): Promise<Falso> {
   const falso: Falso = { url: '', conexiones: 0, abiertas: new Set(), mensajes: [] };
   const s = createServer(crudo => {
     const intento = ++falso.conexiones;
@@ -83,7 +87,7 @@ async function servidor(p: { arrancar?: (intento: number) => Buffer | null; aten
           resto = resto.subarray(uno.length);
           if (!arrancado) { arrancado = true; responder(p.arrancar ? p.arrancar(intento) : BIENVENIDA); continue; }
           falso.mensajes.push(String.fromCharCode(uno[0]));
-          cola = cola.then(async () => { if (uno[0] === 0x58) seguro.end(); else responder(await p.atender?.(uno)); });
+          cola = cola.then(async () => { if (uno[0] === 0x58) seguro.end(); else responder(await p.atender?.(uno)); if (p.cortar) seguro.end(); });
         }
       });
     });
@@ -186,6 +190,37 @@ describe('conPg', () => {
     sinDatos(error);
   });
 
+  test('por defecto son 5 intentos, con 3 segundos entre ellos', async () => {
+    const falso = await servidor({ arrancar: () => errorPg('57P03') });
+    const espera = vi.mocked(esperar);
+    espera.mockClear().mockResolvedValue(undefined);
+    try {
+      expect((await fallo(conPg(falso.url, async () => 'bien'))).message).toMatch(/tras 5 intentos$/);
+      expect(falso.conexiones).toBe(5);
+      expect(espera.mock.calls).toEqual(Array(4).fill([3000]));
+    } finally {
+      espera.mockReset();
+    }
+  });
+
+  test('avisa pronto de que la conexión se ha muerto', async () => {
+    const falso = await servidor({});
+    const vivo = vi.spyOn(Socket.prototype, 'setKeepAlive');
+    try {
+      await conPg(falso.url, async () => 'bien', RAPIDO);
+      expect(vivo).toHaveBeenCalledWith(true, 10_000);
+    } finally {
+      vivo.mockRestore();
+    }
+  });
+
+  test.each(['ep-frio-123-pooler.eu-central-1.neon.invalid', 'EP-frio-123-POOLER.neon.invalid', 'x-pooler'])('rechaza el agrupador de Neon: %s', async servidorNeon => {
+    const error = await fallo(conPg(`postgresql://dueno:${CLAVE}@${servidorNeon}/tienda`, async () => 'bien', RAPIDO));
+    expect(error.message).toMatch(/conexión directa de Neon.*sin «-pooler»/);
+    sinDatos(error);
+    expect(todo(error)).not.toMatch(/frio|neon\.invalid|x-pooler/i);
+  });
+
   test('si la base cierra sin decir nada, el mensaje sirve igual', async () => {
     const falso = await servidor({ arrancar: () => null });
     const error = await fallo(conPg(falso.url, async () => 'bien', RAPIDO));
@@ -207,10 +242,10 @@ describe('conPg', () => {
   });
 
   test('si la base corta con un error mientras no se le pide nada, tampoco tira el proceso', async () => {
-    const falso = await servidor({ atender: () => Buffer.concat([mensaje('I', Buffer.alloc(0)), LISTO, errorPg('57P01')]) });
+    const falso = await servidor({ cortar: true, atender: () => Buffer.concat([mensaje('I', Buffer.alloc(0)), LISTO, errorPg('57P01')]) });
     expect(await conPg(falso.url, async c => {
       await c.ejecutar('');
-      await new Promise(listo => { setTimeout(listo, 50); });
+      await vi.waitFor(() => expect(falso.abiertas.size).toBe(0));
       return 'bien';
     }, RAPIDO)).toBe('bien');
   });
