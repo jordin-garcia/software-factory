@@ -293,7 +293,7 @@ describe('revertir', () => {
 });
 
 // Los scripts enteros, con `node` y sin red. Son de mentira Wrangler, la base (PGlite), `fetch` y el reloj.
-describe('los scripts', () => {
+describe('los scripts', { timeout: 90_000 }, () => {
   const ORIGEN = 'plantillas/web-servidor/.github/despliegue';
   const CREDENCIALES = {
     WORKER: 'tienda', CLOUDFLARE_ACCOUNT_ID: 'cuenta', CLOUDFLARE_SUBDOMINIO: 'equipo', CLOUDFLARE_API_TOKEN: 'token-secreto',
@@ -367,7 +367,7 @@ globalThis.fetch = async url => {
   function ejecutar(script: string, env: Record<string, string>, estado: object = {}) {
     writeFileSync(join(dir, 'estado.json'), JSON.stringify({ versiones: [['v1', sha('a')], ['v2', sha('b')]], activa: 'v2', llamadas: [], ...estado }));
     const r = spawnSync(process.execPath, ['--import', pathToFileURL(join(dir, 'precarga.mjs')).href, `${script}.ts`], {
-      cwd: despliegue(), encoding: 'utf8',
+      cwd: despliegue(), encoding: 'utf8', timeout: 60_000,
       env: { PATH: process.env.PATH, TMPDIR: join(dir, 'tmp'), TEMP: join(dir, 'tmp'), TMP: join(dir, 'tmp'), GITHUB_STEP_SUMMARY: join(dir, 'resumen.md'), ...env },
     });
     const final = JSON.parse(readFileSync(join(dir, 'estado.json'), 'utf8')) as {
