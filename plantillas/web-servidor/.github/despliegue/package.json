@@ -1,0 +1,13 @@
+{
+  "name": "despliegue",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Herramientas de los flujos de migraciones y despliegue. Los flujos las instalan con npm ci --ignore-scripts.",
+  "engines": { "node": "^22.22.2 || >=24.15.0" },
+  "dependencies": {
+    "pg": "8.23.1",
+    "squawk-cli": "2.77.0",
+    "wrangler": "4.177.0"
+  }
+}

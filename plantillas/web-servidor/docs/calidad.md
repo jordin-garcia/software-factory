@@ -15,6 +15,16 @@ Cada PR pasa estos checks obligatorios. Están en `.github/workflows/` y no se p
 
 Además, la factory añade dos checks propios: `factory/clasificador` (riesgo y tamaño del diff) y `factory/aprobacion` (la puerta de aprobación).
 
+## Excepciones de `migraciones`
+
+Las escribe una persona, en `.github/despliegue/excepciones.json`. Cada una vale para una migración y una regla de Squawk, y lleva su motivo:
+
+```json
+[{ "migracion": "0007_quitar_total.sql", "regla": "ban-drop-column", "motivo": "El código dejó de usarla en la 0006" }]
+```
+
+No hay excepción para cambiar una migración publicada, para la numeración, para los comentarios `squawk-` ni para un error de sintaxis.
+
 ## Qué es un buen test
 
 - Prueba un comportamiento, no la implementación.

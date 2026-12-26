@@ -20,8 +20,11 @@ const ARCHIVOS_COMUNES = [
 const ARCHIVOS_PROPIOS: Record<Plantilla, string[]> = {
   'web-estatica': ['.github/workflows/desplegar.yml'],
   'web-servidor': ['vite.servidor.config.ts', 'src/datos/conexion.ts', 'src/servidor/manejador.ts', 'src/servidor/worker.ts',
-    'pruebas/base.ts', 'pruebas/servidor.ts', '.github/despliegue/lib/rol.ts'],
+    'pruebas/base.ts', 'pruebas/servidor.ts',
+    ...['package.json', 'package-lock.json', 'squawk.toml', 'excepciones.json', 'revisar-migraciones.ts', 'lib/migraciones.ts', 'lib/rol.ts']
+      .map(a => `.github/despliegue/${a}`)],
 };
+const TRABAJOS_PROPIOS: Record<Plantilla, string[]> = { 'web-estatica': [], 'web-servidor': ['migraciones'] };
 const URL_DESPLIEGUE: Record<Plantilla, string> = {
   'web-estatica': 'https://__PROPIETARIO__.github.io/__NOMBRE__/',
   'web-servidor': 'https://__NOMBRE__.__SUBDOMINIO__.workers.dev/salud',
@@ -49,7 +52,7 @@ describe.each(PLANTILLAS)('archivos de %s', plantilla => {
     expect(existsSync(join(RAIZ, '.github/copilot-instructions.md'))).toBe(false));
 
   test('no incluye dependencias instaladas ni compilaciones', () =>
-    expect(listar(RAIZ).some(r => /^(node_modules|dist|coverage)\//.test(r))).toBe(false));
+    expect(listar(RAIZ).some(r => /(^|\/)(node_modules|dist|coverage)\//.test(r))).toBe(false));
 });
 
 describe('marcadores', () => {
@@ -124,9 +127,9 @@ describe.each(PLANTILLAS)('arnés de %s', plantilla => {
 
 describe.each(PLANTILLAS)('flujos de %s', plantilla => {
   const { leer, leerYaml } = lector(plantilla);
-  test('ci.yml declara exactamente los seis checks obligatorios', () =>
+  test('ci.yml declara exactamente sus checks obligatorios', () =>
     expect(Object.keys(leerYaml('.github/workflows/ci.yml').jobs).sort())
-      .toEqual(['e2e', 'estatico', 'lint', 'secretos', 'tests', 'tipos']));
+      .toEqual(['e2e', 'estatico', 'lint', 'secretos', 'tests', 'tipos', ...TRABAJOS_PROPIOS[plantilla]].sort()));
 
   test('ci.yml corre en PR y en push a main, solo con lectura y sin secretos', () => {
     const ci = leerYaml('.github/workflows/ci.yml');
@@ -213,6 +216,15 @@ test('desplegar.yml de web-estatica publica en Pages al fusionar en main o a man
   expect(d.on.push.branches).toEqual(['main']);
   expect(d.permissions).toMatchObject({ pages: 'write', 'id-token': 'write' });
   expect(leer('.github/workflows/desplegar.yml')).not.toMatch(/secrets\./);
+});
+
+test('el check de migraciones de web-servidor no se salta, ve todo el historial e instala sin ejecutar scripts', () => {
+  const trabajo = lector('web-servidor').leerYaml('.github/workflows/ci.yml').jobs.migraciones;
+  // GitHub da por bueno un check obligatorio saltado, y `continue-on-error` esconde el fallo.
+  expect(Object.keys(trabajo).sort()).toEqual(['runs-on', 'steps']);
+  const [descarga, , ...ordenes] = trabajo.steps;
+  expect(descarga.with).toEqual({ 'persist-credentials': false, 'fetch-depth': 0 });
+  expect(ordenes).toEqual(['npm ci --ignore-scripts', 'node revisar-migraciones.ts'].map(run => ({ run, 'working-directory': '.github/despliegue' })));
 });
 
 describe('reglas de arquitectura de web-servidor', () => {

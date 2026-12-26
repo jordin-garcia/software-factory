@@ -10,5 +10,5 @@
     "esModuleInterop": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["scripts/**/*.ts", "tests/**/*.ts", "vitest.config.ts"]
+  "include": ["scripts/**/*.ts", "tests/**/*.ts", "plantillas/web-servidor/.github/despliegue/**/*.ts", "vitest.config.ts"]
 }

@@ -47,11 +47,13 @@ Las carpetas se crean cuando hacen falta.
 
 ## Migraciones
 
-- Una migración nueva es un archivo nuevo en `migraciones/`, con el número siguiente y sin huecos: `0001_nombre.sql`, `0002_otro_nombre.sql`. El nombre lleva minúsculas, números y guiones bajos.
+- Una migración nueva es un archivo nuevo en `migraciones/`, con el número siguiente y sin huecos: `0001_nombre.sql`, `0002_otro_nombre.sql`. El nombre lleva minúsculas, números y guiones bajos. En la carpeta no puede haber nada más: ni otros archivos, ni subcarpetas, ni enlaces, ni archivos ejecutables.
 - Una migración publicada, que ya está en `main`, nunca se edita, renombra ni borra. Para corregirla se añade otra.
 - **Debe funcionar también con la versión anterior del código**: se aplica antes de desplegar la nueva, y permite volver atrás sin tocar la base. Por eso no borra ni renombra tablas o columnas, y una columna nueva es opcional o tiene un valor por defecto.
 - No puede llevar `begin` ni `commit`: cada migración ya va en su propia transacción.
-- No puede llevar comentarios de Squawk, como `-- squawk-ignore`. Si una regla estorba, dilo en el resumen: las excepciones las escribe una persona.
+- Las columnas nuevas usan `bigint`, `text` y `timestamptz`, y los identificadores, `generated always as identity`. Squawk rechaza `int`, `serial`, `varchar(n)` y `timestamp`.
+- No puede contener `squawk-`, ni siquiera en un comentario: así se silencia Squawk. Si una regla estorba, dilo en el resumen: las excepciones las escribe una persona.
+- **Squawk no lo ve todo.** No mira dentro de los bloques `do` ni de las funciones, y deja pasar `truncate`, `delete` y `update`. No los uses para hacer algo que estas reglas prohíben. Si la tarea necesita borrar o cambiar datos, dilo en el resumen.
 
 ## Tests
 

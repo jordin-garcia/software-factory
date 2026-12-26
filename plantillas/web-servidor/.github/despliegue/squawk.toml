@@ -1,0 +1,4 @@
+assume_in_transaction = true
+pg_version = "17.0"
+# Los límites de tiempo los pone el script que aplica. Un índice «concurrently» no puede ir en una transacción.
+excluded_rules = ["require-lock-timeout", "require-statement-timeout", "require-concurrent-index-creation", "prefer-robust-stmts"]
