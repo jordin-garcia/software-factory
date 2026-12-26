@@ -35,10 +35,21 @@ afterAll(() => base.close());
 beforeEach(async () => {
   await base.exec('rollback');
   await base.exec('discard all');
-  await base.exec(`drop schema if exists factory, otro cascade; drop schema public cascade; create schema public; ${sentenciasRol(null)}`);
+  await base.exec(`drop schema if exists factory, otro, public cascade; create schema public; ${sentenciasRol(null)}`);
   envios = [];
   c = conexion(base);
 });
+
+/** Hace lo que diga `hacer` migrando con un usuario normal, como en Neon: el de PGlite es superusuario. */
+async function conUsuarioNormal(hacer: (con: Conexion) => Promise<void>) {
+  const [{ b }] = await filas('select current_database() as b');
+  await base.exec(`create role migra createrole; alter schema public owner to migra; grant create on database ${b} to migra; set role migra; ${sentenciasRol(null)} reset role`);
+  try {
+    await hacer({ ...c, ejecutar: async s => c.ejecutar(s.replace('set local role none', 'set local role migra')) });
+  } finally {
+    for (const s of ['rollback', 'reset role', 'drop schema if exists factory cascade', 'drop owned by migra cascade', 'drop role migra']) await base.exec(s);
+  }
+}
 
 describe('aplicar', () => {
   test('aplica las pendientes en orden y, repetida, no hace nada', async () => {
@@ -147,19 +158,15 @@ describe('una migración que toca el registro', () => {
     ['esconde el registro al leerlo', `alter table factory.migraciones enable row level security, force row level security;
       create policy p on factory.migraciones for insert with check (true); create policy q on factory.migraciones for select using (nombre = '0001_a.sql')`],
   ])('si %s, falla y se deshace entera', async (_, sql) => {
-    // El dueño de PGlite es superusuario y no le afectan las políticas: aquí migra uno normal, como en Neon.
-    await base.exec(`create role migra createrole; grant all on schema public to migra; grant create on database ${(await filas('select current_database() as b'))[0].b} to migra`);
-    const con: Conexion = { ...c, ejecutar: async s => c.ejecutar(s.replace('set local role none', 'set local role migra')) };
-    try {
+    // A un superusuario no le afectan las políticas.
+    await conUsuarioNormal(async con => {
       await aplicarMigraciones(con, [m1]);
       const antes = await filas('select * from factory.migraciones');
       const error = await fallo([m1, { nombre: '0002_b.sql', sql: `create table w (a int); ${sql}` }], con);
       expect(error.message).toMatch(/^0002_b\.sql: ha cambiado el registro de migraciones/);
       expect(await hay('w')).toBe(false);
       expect(await filas('select * from factory.migraciones')).toEqual(antes);
-    } finally {
-      for (const s of ['rollback', 'reset role', 'drop schema if exists factory cascade', 'drop owned by migra cascade', 'drop role migra']) await base.exec(s);
-    }
+    });
   });
 
   test('la primera tampoco puede anotar la segunda', async () => {
@@ -186,6 +193,41 @@ describe('una migración que toca el registro', () => {
     expect(await aplicarMigraciones(c, [m1, m2])).toEqual(['0002_b.sql']);
   });
 
+  // Los permisos por defecto de public llegan a lo que se cree allí, y una vista lee con los permisos de su dueño.
+  // El check no ve estas: el nombre del esquema va en un texto.
+  const SIN_NOMBRARLO = "select set_config('search_path', 'factory', true);";
+  test.each([
+    ['una vista', 'create view public.w as select * from migraciones'],
+    ['una tabla hija', "create table public.w () inherits (migraciones); insert into public.w values ('0009_x.sql', 'x')"],
+    ['una clave ajena', 'create table public.w (a text references migraciones (nombre))'],
+  ])('no puede dejar %s que lo use', async (_, sql) => {
+    await conUsuarioNormal(async con => {
+      expect((await fallo([m1, { nombre: '0002_b.sql', sql: `${SIN_NOMBRARLO} ${sql}` }], con)).message)
+        .toMatch(/^0002_b\.sql: el usuario aplicacion tiene permiso sobre el registro.*vista/);
+      expect(await hay('w')).toBe(false);
+      expect(await anotadas()).toEqual(['0001_a.sql']);
+    });
+  });
+
+  test('una tabla hija que ya estaba no cuenta como registro', async () => {
+    await aplicarMigraciones(c, [m1]);
+    await base.exec("create table h () inherits (factory.migraciones); insert into h values ('0002_b.sql', 'x')");
+    const error = await fallo([m1, m2]);
+    expect(error.message).toMatch(/^El usuario aplicacion tiene permiso sobre el registro/);
+    await base.exec('drop table h');
+    expect(await aplicarMigraciones(c, [m1, m2])).toEqual(['0002_b.sql']);
+  });
+
+  test('una tabla temporal llamada pg_roles no esconde el permiso', async () => {
+    const sql = 'grant pg_read_all_data to aplicacion; create temp table pg_roles (oid oid, rolname name)';
+    expect((await fallo([{ nombre: '0001_a.sql', sql }])).message).toMatch(/^0001_a\.sql: el usuario aplicacion tiene permiso sobre el registro/);
+  });
+
+  test('tablas temporales con nombres del catálogo no rompen las comprobaciones', async () => {
+    const temporales = ['pg_roles', 'pg_depend', 'pg_class', 'text', 'regclass'].map(n => `create temp table ${n} (a int);`).join(' ');
+    expect(await aplicarMigraciones(c, [{ nombre: '0001_a.sql', sql: temporales }, m1].map((m, i) => ({ ...m, nombre: `000${i + 1}_a.sql` })))).toHaveLength(2);
+  });
+
   test('si ya lo tenía de antes, lo dice sin culpar a ninguna migración', async () => {
     await aplicarMigraciones(c, [m1]);
     await base.exec('grant usage on schema factory to public');
@@ -195,6 +237,49 @@ describe('una migración que toca el registro', () => {
 
   test('crear tablas y dar permisos en public sigue valiendo', async () => {
     expect(await aplicarMigraciones(c, [m1, { nombre: '0002_b.sql', sql: 'create table w (a int); grant select on w to public' }])).toHaveLength(2);
+  });
+});
+
+describe('un usuario aplicacion mal creado', () => {
+  test('el de la consola de Neon se rechaza antes de migrar, y dice el remedio', async () => {
+    await conUsuarioNormal(async con => {
+      // Los de la consola pertenecen a `neon_superuser`, que lee y escribe todo.
+      await base.exec('create role imita_neon; grant pg_read_all_data, pg_write_all_data to imita_neon; grant imita_neon to aplicacion');
+      try {
+        const error = await fallo([m1], con);
+        expect(error.message).toMatch(/^El usuario aplicacion tiene permiso sobre el registro.*consola de Neon.*sentenciasRol/);
+        expect(await filas("select to_regnamespace('factory') is null and to_regclass('v') is null as nada")).toEqual([{ nada: true }]);
+      } finally {
+        await base.exec('rollback; reset role; drop role imita_neon');
+      }
+    });
+  });
+
+  test.each([
+    ['select', 'alter default privileges in schema public revoke select on tables from aplicacion'],
+    ['insert', 'alter default privileges in schema public revoke insert on tables from aplicacion'],
+    ['update', 'alter default privileges in schema public revoke update on tables from aplicacion'],
+    ['delete', 'alter default privileges in schema public revoke delete on tables from aplicacion'],
+    ['usage en las secuencias', 'alter default privileges in schema public revoke usage, select on sequences from aplicacion'],
+    ['usage en el esquema', 'revoke usage on schema public from aplicacion, public'],
+  ])('si le falta %s, lo dice y no deja nada', async (permiso, sql) => {
+    await conUsuarioNormal(async con => {
+      await base.exec(`set role migra; ${sql}; reset role`);
+      const { message } = await fallo([m1], con);
+      expect(message).toContain(`(${permiso})`);
+      expect(message).toMatch(/sentenciasRol.*mismo usuario que migra/);
+      expect(await filas("select count(*)::int as n from pg_class where relnamespace in (select oid from pg_namespace where nspname in ('public', 'factory'))")).toEqual([{ n: 0 }]);
+      await base.exec(`set role migra; ${sentenciasRol(null)} reset role`);
+      expect(await aplicarMigraciones(con, [m1])).toEqual(['0001_a.sql']);
+    });
+  });
+
+  test('si los permisos por defecto los dio otro usuario, también', async () => {
+    await conUsuarioNormal(async con => {
+      await base.exec('set role migra; alter default privileges in schema public revoke all on tables from aplicacion; reset role');
+      await base.exec(sentenciasRol(null));
+      expect((await fallo([m1], con)).message).toContain('(select, insert, update, delete)');
+    });
   });
 });
 

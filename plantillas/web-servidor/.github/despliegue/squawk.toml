@@ -1,4 +1,8 @@
 assume_in_transaction = true
 pg_version = "17.0"
-# Los límites de tiempo los pone el script que aplica. Un índice «concurrently» no puede ir en una transacción.
-excluded_rules = ["require-lock-timeout", "require-statement-timeout", "require-concurrent-index-creation", "prefer-robust-stmts"]
+# Los límites de tiempo los pone el script que aplica.
+# Las reglas require-concurrent-* piden «concurrently», que no puede ir en una transacción: lo rechaza la regla propia fuera-de-transaccion.
+excluded_rules = [
+  "require-lock-timeout", "require-statement-timeout", "prefer-robust-stmts",
+  "require-concurrent-index-creation", "require-concurrent-index-deletion", "require-concurrent-partition-detach", "require-concurrent-reindex",
+]

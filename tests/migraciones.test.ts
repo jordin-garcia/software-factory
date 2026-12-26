@@ -90,7 +90,7 @@ describe('excepciones', () => {
       ['un elemento que no es un objeto', null], ['falta el motivo', { ...excepcion, motivo: undefined }], ['motivo en blanco', { ...excepcion, motivo: ' ' }],
       ['regla que no es texto', { ...excepcion, regla: ['ban-drop-column'] }], ['regla vacía', { ...excepcion, regla: '' }],
       ['clave desconocida', { ...excepcion, reglas: 'todas' }], ['migración con ruta', { ...excepcion, migracion: 'migraciones/0002_b.sql' }],
-      ...['syntax-error', 'transaction-nesting', 'sql-sin-cerrar'].map(regla => [regla, { ...excepcion, regla }] as const),
+      ...['syntax-error', 'transaction-nesting', 'sql-sin-cerrar', 'fuera-de-transaccion', 'ban-concurrent-index-creation-in-transaction', 'toca-registro'].map(regla => [regla, { ...excepcion, regla }] as const),
     ] as const).map(([nombre, x]) => [nombre, JSON.stringify([x])]),
   ])('lanza si no lo entiende: %s', (_, texto) => expect(() => leerExcepciones(texto)).toThrow(/excepciones\.json/));
 });
@@ -121,11 +121,11 @@ describe('explicar', () => {
   const texto = (regla: string) => explicar({ archivo: '0002_b.sql', regla, linea: 3 });
   test('las reglas de Squawk enlazan su página', () =>
     expect(texto('ban-drop-column')).toMatch(/^0002_b\.sql, línea 3: .*ban-drop-column.*https:\/\/squawkhq\.com\/docs\/ban-drop-column/));
-  test.each(['bloque-opaco', 'borra-datos'])('%s dice qué hacer y quién escribe la excepción', regla => {
+  test.each(['bloque-opaco', 'borra-datos', 'cambia-permisos'])('%s dice qué hacer y quién escribe la excepción', regla => {
     expect(texto(regla)).toMatch(new RegExp(`^0002_b\\.sql, línea 3: .*${regla}.*persona`));
     expect(texto(regla)).not.toContain('squawkhq');
   });
-  test.each(['sql-sin-cerrar', 'syntax-error', 'transaction-nesting'])('%s no ofrece excepción', regla => {
+  test.each(['sql-sin-cerrar', 'syntax-error', 'transaction-nesting', 'fuera-de-transaccion', 'ban-concurrent-index-creation-in-transaction', 'toca-registro'])('%s no ofrece excepción', regla => {
     expect(texto(regla)).toContain(regla);
     expect(texto(regla)).not.toMatch(/persona|squawkhq/);
   });
@@ -294,7 +294,8 @@ describe('revisar-migraciones.ts sobre un repositorio', () => {
   }
   const permiso = (regla: string) => JSON.stringify([{ migracion: '0002_b.sql', regla, motivo: 'Prueba' }]);
 
-  test.each([['ban-drop-column', 'alter table v drop column b;'], ['borra-datos', 'delete from v;'], ['bloque-opaco', 'do $$ begin null; end $$;']])(
+  test.each([['ban-drop-column', 'alter table v drop column b;'], ['borra-datos', 'delete from v;'], ['bloque-opaco', 'do $$ begin null; end $$;'],
+    ['cambia-permisos', 'grant select on v to public;']])(
     'una excepción de %s deja pasar su migración y no otra', (regla, sql) => {
       expect(revisarCon(permiso(regla), commit(main, { 'migraciones/0002_b.sql': sql }))).toMatchObject({ codigo: 0 });
       const otra = revisarCon(permiso(regla), commit(main, { 'migraciones/0002_b.sql': 'select 1;', 'migraciones/0003_c.sql': sql }));
@@ -326,12 +327,52 @@ describe('revisar-migraciones.ts sobre un repositorio', () => {
     expect(r.stdout + r.stderr).not.toMatch(/^\s+at /m);
   });
 
+  describe('la tabla de docs/arquitectura.md', () => {
+    const reglasDe = (sentencias: string[]) => {
+      const nombre = (i: number) => `${String(i + 2).padStart(4, '0')}_x.sql`;
+      const { salida } = revisar(commit(main, Object.fromEntries(sentencias.map((sql, i) => [`migraciones/${nombre(i)}`, sql]))));
+      return sentencias.map((sql, i) => [sql, [...salida.matchAll(new RegExp(`${nombre(i)}, .*?\\(regla ([a-z-]+)\\)`, 'g'))].map(m => m[1]).sort()]);
+    };
+    const esperado = (casos: [string, string[]][]) => expect(reglasDe(casos.map(([sql]) => sql))).toEqual(casos);
+
+    test('lo que da por rechazado se rechaza', () => esperado([
+      ['alter table v alter column a set not null;', ['adding-not-nullable-field']],
+      ['alter table v alter column a drop not null;', ['ban-drop-not-null']],
+      ['alter table v alter column a drop default;', ['ban-drop-default']],
+      ['alter table v add constraint v_a unique (a);', ['disallowed-unique-constraint']],
+      ['alter table v add column n bigint unique;', ['disallowed-unique-constraint']],
+      ['alter table v alter column a type bigint;', ['changing-column-type']],
+      ['alter table v add constraint v_w foreign key (w_id) references w (id);', ['adding-foreign-key-constraint', 'constraint-missing-not-valid']],
+      ['alter table v add column w_id bigint references w (id);', ['adding-foreign-key-constraint']],
+      ['alter table v add constraint v_a check (a > 0);', ['constraint-missing-not-valid']],
+      ['create table x (c char(3));', ['ban-char-field']], ['create table x (c varchar(3));', ['prefer-text-field']],
+      ['alter table v add column t bigint generated always as (a * 2) stored;', ['adding-field-with-default']],
+      ["alter type e add value 'x';", ['require-enum-value-ordering']],
+      ['drop index concurrently i;', ['fuera-de-transaccion']], ['create database d;', ['fuera-de-transaccion']], ['alter system set work_mem = 1;', ['fuera-de-transaccion']],
+      ['revoke all on v from aplicacion;', ['cambia-permisos']], ['alter table v owner to aplicacion;', ['cambia-permisos']], ['create role r;', ['cambia-permisos']],
+      ['select factory.id from v factory;', ['toca-registro']], ['select U&"a" from v;', ['toca-registro']],
+      ['alter table v drop constraint v_a;', ['ban-drop-constraint']],
+    ]));
+
+    test('lo que propone pasa', () => esperado(([
+      'alter table v add constraint v_a check (a is not null) not valid;', 'alter table v validate constraint v_a;', "alter table v alter column a set default '';",
+      'create unique index v_a on v (a);', 'create index i on v (a);', 'drop index i;', 'alter table v add column a2 text;', 'update v set a2 = a;',
+      'alter table v add column w_id bigint;', 'alter table v add constraint v_w foreign key (w_id) references w (id) not valid;', 'alter table v validate constraint v_w;',
+      'create table x (w_id bigint references w (id), c text check (length(c) = 3), t bigint generated always as (w_id * 2) stored);',
+      'alter table v add column c text check (length(c) = 3);', 'create view x as select a, a * 2 as t from v;', "alter type e add value 'x' after 'y';",
+    ]).map(sql => [sql, []])));
+  });
+
   // Reglas de squawk.toml, con Squawk de verdad.
   test.each([
     ['alter table v add column m bigint;', null], ['create index i on v (total);', null],
     ['alter table v drop column m;', 'ban-drop-column'], ['drop table v;', 'ban-drop-table'],
     ['alter table v rename column a to b;', 'renaming-column'], ['alter table v add y bigint not null;', 'adding-required-field'],
     ['commit; select 1;', 'transaction-nesting'], ['do $$ begin drop table v; end $$;', 'bloque-opaco'], ['truncate v;', 'borra-datos'],
+    // El check no puede pedir `concurrently`, que no cabe en la transacción de la migración.
+    ['drop index i;', null], ['alter table v detach partition w;', null], ['reindex index i;', null],
+    ['drop index concurrently i;', 'fuera-de-transaccion'], ['create index concurrently i on v (a);', 'fuera-de-transaccion'], ['vacuum v;', 'fuera-de-transaccion'],
+    ['grant create on schema public to aplicacion;', 'cambia-permisos'], ['create view w as select * from factory.migraciones;', 'toca-registro'],
   ])('Squawk: %s', (sql, regla) => {
     const r = revisar(commit(main, { 'migraciones/0002_b.sql': sql }));
     expect(r.codigo).toBe(regla ? 1 : 0);

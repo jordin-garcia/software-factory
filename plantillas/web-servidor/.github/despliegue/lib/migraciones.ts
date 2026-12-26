@@ -104,8 +104,8 @@ export function leerSquawk(codigo: number | string | null, salida: string, nombr
   });
 }
 
-/** Reglas sin excepción posible: con ellas no se sabe qué hace el resto del archivo, o se sale de la transacción de la migración. */
-const SIN_EXCEPCION = ['syntax-error', 'transaction-nesting', 'sql-sin-cerrar'];
+/** Reglas sin excepción posible: no se sabe qué hace el resto del archivo, no cabe en la transacción de la migración o toca el registro. */
+const SIN_EXCEPCION = ['syntax-error', 'sql-sin-cerrar', 'transaction-nesting', 'fuera-de-transaccion', 'ban-concurrent-index-creation-in-transaction', 'toca-registro'];
 
 /** Lee `excepciones.json`. Lanza si algo no se entiende: una excepción mal escrita no puede pasar por buena. */
 export function leerExcepciones(texto: string): Excepcion[] {
@@ -133,11 +133,16 @@ export function sinExcepciones(hallazgos: Hallazgo[], excepciones: Excepcion[]):
 }
 
 const PEDIR_EXCEPCION = 'Si la tarea lo necesita, dilo en el resumen: la excepción la escribe una persona.';
+const SIN_CONCURRENTLY = 'no puede ir dentro de una transacción, y cada migración va en la suya. Quita concurrently: usa create index y drop index a secas.';
 const EXPLICACIONES: Record<string, string> = {
+  'ban-concurrent-index-creation-in-transaction': SIN_CONCURRENTLY,
   'bloque-opaco': `aquí no se puede comprobar qué cambia (do, call, set, reset, drop owned, o crear una función, un procedimiento o una regla). Escribe los cambios como sentencias SQL normales. ${PEDIR_EXCEPCION}`,
   'borra-datos': `borra datos, y eso no se puede revertir. Quita el truncate o el delete. ${PEDIR_EXCEPCION}`,
+  'cambia-permisos': `cambia permisos, dueños o usuarios (grant, revoke, owner to, create role…). Quítalo: aplicacion ya puede leer y escribir en cada tabla nueva de public. ${PEDIR_EXCEPCION}`,
+  'fuera-de-transaccion': `${SIN_CONCURRENTLY} Quita también vacuum, create database, alter system y el reindex de una base o un esquema.`,
   'sql-sin-cerrar': 'hay una comilla, un $$ o un comentario que no se cierra. Ciérralo.',
   'syntax-error': 'Squawk no entiende el SQL. Corrige la sintaxis.',
+  'toca-registro': 'nombra el esquema factory, que es del despliegue, o lleva un identificador U&"…", que puede esconderlo. Quítalo. Si factory es un alias o una tabla tuya, llámala de otra forma.',
   'transaction-nesting': 'cada migración ya va en su propia transacción. Quita begin, commit y rollback.',
 };
 
@@ -251,11 +256,14 @@ async function abrir(c: Conexion): Promise<void> {
   await c.ejecutar(AJUSTES);
 }
 
+// En las consultas que siguen al SQL de una migración, las tablas y los tipos llevan su esquema: sin él, Postgres mira antes las temporales.
+
 /** Lo anotado, por nombre, o `null` si no hay registro. */
 async function leerRegistro(c: Conexion): Promise<Registro | null> {
   const [{ hay }] = await c.consultar("select to_regclass('factory.migraciones') is not null as hay");
   if (!hay) return null;
-  const filas = await c.consultar('select nombre, huella, to_jsonb(m)::text as fila from factory.migraciones m order by nombre');
+  // `only`: las filas de una tabla hija también saldrían.
+  const filas = await c.consultar('select nombre, huella, to_jsonb(m)::pg_catalog.text as fila from only factory.migraciones m order by nombre');
   return new Map(filas.map(f => [String(f.nombre), { huella: String(f.huella), fila: String(f.fila) }]));
 }
 
@@ -266,15 +274,34 @@ create table factory.migraciones (nombre text primary key, huella text not null,
 /**
  * Si `aplicacion` puede hacer algo con el registro: por sí mismo, por `public` o por un rol al que pertenece, aunque no lo herede.
  * Un superusuario pertenece a todos. Con el registro a su alcance, la aplicación podría dar por aplicada una migración.
+ * También cuenta lo que otro objeto haga con él: una vista o una tabla hija en `public` recibe los permisos por defecto, y una vista lee y
+ * escribe con los de su dueño. Lo propio del registro (su clave, su tipo) no depende de él con el tipo `n`.
  */
 async function aplicacionLlegaAlRegistro(c: Conexion): Promise<boolean> {
-  const [{ llega }] = await c.consultar(`select exists (select from pg_roles r where pg_has_role('aplicacion', r.oid, 'member')
+  const [{ llega }] = await c.consultar(`select exists (select from pg_catalog.pg_roles r where pg_has_role('aplicacion', r.oid, 'member')
     and (has_schema_privilege(r.oid, 'factory', 'usage, create')
       or has_table_privilege(r.oid, 'factory.migraciones', 'select, insert, update, delete, truncate, references, trigger')
-      or has_any_column_privilege(r.oid, 'factory.migraciones', 'select, insert, update, references'))) as llega`);
+      or has_any_column_privilege(r.oid, 'factory.migraciones', 'select, insert, update, references')))
+    or exists (select from pg_catalog.pg_depend where refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass
+      and refobjid = 'factory.migraciones'::pg_catalog.regclass and deptype = 'n') as llega`);
   return llega !== false;
 }
-const CON_PERMISO = 'usuario aplicacion tiene permiso sobre el registro de migraciones (esquema factory)';
+const CON_PERMISO = 'usuario aplicacion tiene permiso sobre el registro de migraciones (esquema factory), o hay una vista u otro objeto que lo usa';
+
+/** Los permisos que le faltan a `aplicacion` sobre lo que crea quien migra. Deja una tabla: solo vale en una transacción que se deshaga. */
+async function permisosQueFaltan(c: Conexion): Promise<string[]> {
+  await c.ejecutar('create table public.factory_prueba_de_permisos (id bigint generated always as identity)');
+  // Uno a uno: en una lista con comas basta con tener alguno.
+  const filas = await c.consultar(`select permiso from (values
+    (1, 'usage en el esquema', has_schema_privilege('aplicacion', 'public', 'usage')),
+    (2, 'select', has_table_privilege('aplicacion', 'public.factory_prueba_de_permisos', 'select')),
+    (3, 'insert', has_table_privilege('aplicacion', 'public.factory_prueba_de_permisos', 'insert')),
+    (4, 'update', has_table_privilege('aplicacion', 'public.factory_prueba_de_permisos', 'update')),
+    (5, 'delete', has_table_privilege('aplicacion', 'public.factory_prueba_de_permisos', 'delete')),
+    (6, 'usage en las secuencias', has_sequence_privilege('aplicacion', pg_get_serial_sequence('public.factory_prueba_de_permisos', 'id'), 'usage'))
+  ) p (orden, permiso, tiene) where tiene is not true order by orden`);
+  return filas.map(f => String(f.permiso));
+}
 
 /** Lanza si el registro no es `antes` más, si se da, la fila `propia`. */
 async function comprobarRegistro(c: Conexion, nombre: string, antes: Registro, propia?: string): Promise<void> {
@@ -288,7 +315,7 @@ async function comprobarRegistro(c: Conexion, nombre: string, antes: Registro, p
 
 /** Si la conexión sigue en la transacción `id`. */
 async function enLaTransaccion(c: Conexion, id: unknown): Promise<boolean> {
-  const [{ actual }] = await c.consultar('select pg_current_xact_id_if_assigned()::text as actual');
+  const [{ actual }] = await c.consultar('select pg_current_xact_id_if_assigned()::pg_catalog.text as actual');
   return actual === id;
 }
 
@@ -333,11 +360,11 @@ async function aplicarUna(c: Conexion, migraciones: Migracion[], { nombre, sql }
     await c.ejecutar(AJUSTES);
     const antes: Registro = registro ?? new Map();
     await comprobarRegistro(c, nombre, antes);
-    if (await aplicacionLlegaAlRegistro(c)) throw new ErrorMigracion(`${nombre}: el ${CON_PERMISO}. No se ha aplicado: quita ese permiso.`);
     const huella = huellaDe(sql);
     await c.consultar('insert into factory.migraciones (nombre, huella) values ($1, $2)', [nombre, huella]);
     // Un disparador o una política que dejara la migración puede cambiar lo que se acaba de escribir, o esconderlo.
     await comprobarRegistro(c, nombre, antes, huella);
+    if (await aplicacionLlegaAlRegistro(c)) throw new ErrorMigracion(`${nombre}: el ${CON_PERMISO}. No se ha aplicado: quita esa parte.`);
 
     fase = 'confirmar';
     await c.ejecutar('commit');
@@ -370,16 +397,24 @@ export async function aplicarMigraciones(c: Conexion, migraciones: Migracion[]):
   let porAplicar: Migracion[];
   try {
     await abrir(c);
-    const rol = await c.consultar("select 1 from pg_roles where rolname = 'aplicacion'");
+    const rol = await c.consultar("select 1 from pg_catalog.pg_roles where rolname = 'aplicacion'");
     if (rol.length === 0) throw new ErrorMigracion('Falta el usuario aplicacion en la base. Créalo antes de migrar: sin él, la aplicación no tendría permiso sobre las tablas nuevas.');
     const registro = await leerRegistro(c);
-    if (registro && await aplicacionLlegaAlRegistro(c)) throw new ErrorMigracion(`El ${CON_PERMISO}. Una persona debe quitárselo antes de migrar.`);
+    // Todo esto se deshace. Sin crear el registro aquí, un usuario mal creado parecería culpa de la primera migración.
+    if (!registro) await c.ejecutar(CREAR_REGISTRO);
+    if (await aplicacionLlegaAlRegistro(c)) {
+      throw new ErrorMigracion(`El ${CON_PERMISO}. Una persona debe quitarlo antes de migrar. Si el usuario se creó en la consola de Neon, hay que borrarlo allí y crearlo con el SQL de sentenciasRol (lib/rol.ts).`);
+    }
+    const faltan = await permisosQueFaltan(c);
+    if (faltan.length > 0) {
+      throw new ErrorMigracion(`Al usuario aplicacion le faltan permisos sobre lo que se crea en public (${faltan.join(', ')}). Ejecuta el SQL de sentenciasRol (lib/rol.ts) con el mismo usuario que migra: los permisos por defecto solo valen para lo que crea quien los da.`);
+    }
     porAplicar = pendientes(registro, migraciones);
     await c.ejecutar('rollback');
   } catch (error) {
     await c.ejecutar('rollback').catch(() => {});
     if (error instanceof ErrorMigracion) throw error;
-    throw new ErrorMigracion(`No se ha podido leer el registro de migraciones (${codigoDe(error) ?? 'sin código'}). No se ha aplicado ninguna.`);
+    throw new ErrorMigracion(`No se han podido comprobar los permisos y el registro de migraciones (${codigoDe(error) ?? 'sin código'}). No se ha aplicado ninguna.`);
   }
   const aplicadas: string[] = [];
   for (const migracion of porAplicar) if (await aplicarUna(c, migraciones, migracion)) aplicadas.push(migracion.nombre);

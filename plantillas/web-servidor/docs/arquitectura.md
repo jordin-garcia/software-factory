@@ -52,14 +52,35 @@ Las carpetas se crean cuando hacen falta.
 - **Debe funcionar también con la versión anterior del código**: se aplica antes de desplegar la nueva, y permite volver atrás sin tocar la base. Por eso no borra ni renombra tablas o columnas, y una columna nueva es opcional o tiene un valor por defecto.
 - No puede llevar `begin` ni `commit`: cada migración ya va en su propia transacción.
 - Al desplegar, cada sentencia tiene 60 segundos, y espera como mucho 5 a que se libere una tabla en uso. Si se pasa o falla, la migración se deshace entera, las anteriores se quedan y no se despliega. En el registro solo salen su nombre y el código SQLSTATE: el mensaje de Postgres puede llevar datos.
-- Las aplicadas quedan anotadas en `factory.migraciones`, que la aplicación no puede leer. Una migración que cambie ese registro, o que dé a la aplicación permiso sobre él, falla.
+- Las aplicadas quedan anotadas en `factory.migraciones`, que la aplicación no puede leer. Una migración que nombre el esquema `factory`, cambie ese registro o dé a la aplicación acceso a él falla.
 - Las fechas sin zona horaria se leen en UTC, y `'01/02/2026'` es el 2 de enero: mejor `'2026-01-02'`.
 - Para enteros, textos y fechas con hora, usa `bigint`, `text` y `timestamptz`, y para los identificadores, `generated always as identity`: Squawk rechaza `int`, `serial`, `varchar(n)` y `timestamp`. Los demás tipos, como `boolean`, `date` o `numeric`, valen.
-- Añadir un `check` a una tabla que ya existe falla con `constraint-missing-not-valid`: bloquea la tabla mientras lo comprueba. Se añade con `not valid` y se comprueba en la migración siguiente, con `alter table … validate constraint …`.
+- Añadir un `check` o una clave ajena a una tabla que ya existe bloquea la tabla mientras lo comprueba, y se rechaza. Se añade con `not valid` y se comprueba en la migración siguiente, con `alter table v validate constraint nombre`.
+- **Los índices van sin `concurrently`**: `create index` y `drop index` a secas. Con `concurrently` no caben en la transacción de la migración. La base de los tests sí lo acepta, pero el check lo rechaza.
+- **No lleva permisos, dueños ni usuarios**: ni `grant`, ni `revoke`, ni `owner to`, ni `create role`. No hacen falta: `aplicacion` ya puede leer y escribir en cada tabla nueva de `public`.
 - No puede contener `squawk-`, ni siquiera en un comentario: así se silencia Squawk. Si una regla estorba, dilo en el resumen: las [excepciones](calidad.md#excepciones-de-migraciones) las escribe una persona.
 - **No borra datos**: ni `truncate`, ni `delete from`, ni `merge … then delete`.
 - **Solo lleva sentencias que se puedan comprobar.** Se rechazan `do`, `call`, `set`, `reset`, `drop owned` y crear funciones, procedimientos o reglas (`create rule`), porque esconden lo que hacen.
 - `update` sí vale, por ejemplo para rellenar una columna nueva. El check no lo mira, y sobrescribir datos no se puede revertir: lo valora quien aprueba el PR. Si tu migración lleva uno, dilo en el resumen.
+
+El check `migraciones` no se puede ejecutar en local. Lo que más se rechaza, y qué escribir:
+
+| Rechazado | Qué escribir |
+|---|---|
+| `alter column a set not null` | `add constraint v_a check (a is not null) not valid`, y `validate constraint v_a` en la migración siguiente |
+| `alter column a drop not null` | Un valor por defecto, `alter column a set default ''`, o una columna nueva opcional |
+| `alter column a drop default` | `alter column a set default` con otro valor |
+| `add constraint … unique`, `add column … unique` | `create unique index v_a on v (a)` |
+| `alter column a type …` | Una columna nueva con el tipo nuevo, y un `update` que la rellene |
+| `add constraint … foreign key`, `add column w_id bigint references w (id)` | La columna, sin `references`; `add constraint v_w foreign key (w_id) references w (id) not valid`; y `validate constraint v_w` en la migración siguiente. En un `create table`, `references` vale |
+| `char(3)`, `varchar(3)` | `text`, con `check (length(c) = 3)` si importa |
+| `add column … generated always as (…) stored` | Calcularlo en la consulta o en una vista. En un `create table` vale |
+| `alter type e add value 'x'` | `alter type e add value 'x' after 'y'`. El valor nuevo no se puede usar hasta la migración siguiente |
+| `create index concurrently`, `drop index concurrently` | Lo mismo sin `concurrently` |
+| `vacuum`, `create database`, `alter system` | Nada: no caben en una transacción |
+| `grant`, `revoke`, `owner to`, `create role` | Nada: los permisos ya están puestos |
+| `factory.` como esquema o como alias, `U&"…"` | Otro nombre |
+| `drop constraint`, `drop column`, `drop table` | Nada. Si la tarea lo necesita, dilo en el resumen |
 
 ## Tests
 

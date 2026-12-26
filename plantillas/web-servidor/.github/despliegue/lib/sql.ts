@@ -12,6 +12,10 @@ const DOLAR = /\$(?:[a-z_\u0080-\uffff][a-z0-9_\u0080-\uffff]*)?\$/iy;
 const ESPACIO = /[ \t\n\r\f\v]/;
 /** Lo que ocupa el sitio de un texto o de un identificador entre comillas. */
 const NEUTRA = '…';
+/** El esquema del registro de migraciones. Es el único identificador entre comillas que se conserva. */
+const REGISTRO = 'factory';
+/** Un identificador U&"…": con escapes puede ser cualquier nombre. */
+const CON_ESCAPES = 'U&""';
 
 function encaja(patron: RegExp, sql: string, desde: number): string | null {
   patron.lastIndex = desde;
@@ -88,8 +92,12 @@ function leerFichas(sql: string): { fichas: Ficha[]; abierto: number | null } {
     const dolar = encaja(DOLAR, sql, i);
     if (palabra?.toLowerCase() === 'e' && sql[i + 1] === "'") {
       i = finDeTextoConBarras(sql, i + 1);
+    } else if (palabra?.toLowerCase() === 'u' && sql.startsWith('&"', i + 1)) {
+      texto = CON_ESCAPES;
+      i = finDeComillas(sql, i + 2, false);
     } else if (sql[i] === "'" || sql[i] === '"') {
       i = finDeComillas(sql, i, false);
+      if (sql.slice(inicio, i) === `"${REGISTRO}"`) texto = REGISTRO;
     } else if (dolar) {
       const cierre = sql.indexOf(dolar, i + dolar.length);
       i = cierre === -1 ? -1 : cierre + dolar.length;
@@ -105,23 +113,50 @@ function leerFichas(sql: string): { fichas: Ficha[]; abierto: number | null } {
 
 const OPACA = /^(?:do|call|set|reset|drop owned|create (?:or replace )?(?:function|procedure|rule))(?: |$)/;
 
-/** Los hallazgos de las reglas propias: `bloque-opaco`, `borra-datos` y `sql-sin-cerrar`. */
+/** Las que Postgres no admite en una transacción y Squawk deja pasar. Las demás de ese tipo, poco corrientes, fallan al aplicarse. */
+const FUERA = /^(?:vacuum|create database|alter system|reindex (?:\( .*?\) )?(?:database|system|schema))(?: |$)/;
+/** `grant` y los dueños se buscan aparte: también caben dentro de otra sentencia. */
+const PERMISOS = /^(?:revoke|reassign owned|alter default privileges|(?:create|alter|drop) (?:role|group|user(?! mapping (?:for|if) )))(?: |$)/;
+
+/** Dónde incumple una sentencia cada regla propia. */
+function revisarSentencia(sentencia: Ficha[]): [regla: string, ficha: Ficha | undefined][] {
+  const primera = sentencia[0];
+  const texto = sentencia.map(f => f.texto).join(' ');
+  const creaEsquema = texto.startsWith('create schema ');
+  const esquema = sentencia.findIndex(f => f.texto === 'schema');
+  return [
+    ['bloque-opaco', OPACA.test(texto) ? primera : undefined],
+    ['borra-datos', sentencia.find((f, i) => (i === 0 && f.texto === 'truncate')
+      || (f.texto === 'delete' && (sentencia[i + 1]?.texto === 'from' || sentencia[i - 1]?.texto === 'then')))],
+    // `refresh materialized view concurrently` sí cabe en una transacción.
+    ['fuera-de-transaccion', FUERA.test(texto) ? primera : sentencia.find(f => f.texto === 'concurrently' && primera.texto !== 'refresh')],
+    ['cambia-permisos', PERMISOS.test(texto) ? primera : sentencia.find((f, i) => f.texto === 'grant'
+      || (f.texto === 'owner' && sentencia[i + 1]?.texto === 'to') || (creaEsquema && f.texto === 'authorization'))],
+    ['toca-registro', sentencia.find((f, i) => f.texto === CON_ESCAPES
+      || (f.texto === REGISTRO && (sentencia[i + 1]?.texto === '.' || (esquema !== -1 && esquema < i))))],
+  ];
+}
+
+/** Los hallazgos de las reglas propias, en el orden del archivo. Qué significa cada una está en `explicar`. */
 export function revisarSentencias(archivo: string, sql: string): Hallazgo[] {
   const { fichas, abierto } = leerFichas(sql);
-  const hallazgos: Hallazgo[] = [];
-  const anotar = (regla: string, inicio: number) => hallazgos.push({ archivo, regla, linea: sql.slice(0, inicio).split('\n').length });
-
+  const vistos: { regla: string; inicio: number }[] = [];
   let sentencia: Ficha[] = [];
   for (const ficha of [...fichas, { texto: ';', inicio: sql.length }]) {
     if (ficha.texto !== ';') { sentencia.push(ficha); continue; }
     if (sentencia.length > 0) {
-      if (OPACA.test(sentencia.slice(0, 4).map(f => f.texto).join(' '))) anotar('bloque-opaco', sentencia[0].inicio);
-      const borrado = sentencia.find((f, i) => (i === 0 && f.texto === 'truncate')
-        || (f.texto === 'delete' && (sentencia[i + 1]?.texto === 'from' || sentencia[i - 1]?.texto === 'then')));
-      if (borrado) anotar('borra-datos', borrado.inicio);
+      for (const [regla, donde] of revisarSentencia(sentencia)) if (donde) vistos.push({ regla, inicio: donde.inicio });
     }
     sentencia = [];
   }
-  if (abierto !== null) anotar('sql-sin-cerrar', abierto);
-  return hallazgos;
+  if (abierto !== null) vistos.push({ regla: 'sql-sin-cerrar', inicio: abierto });
+
+  // En orden, para contar las líneas de una sola pasada: contarlas desde el principio en cada hallazgo tarda minutos en un archivo grande.
+  vistos.sort((a, b) => a.inicio - b.inicio);
+  let linea = 1;
+  let salto = sql.indexOf('\n');
+  return vistos.map(({ regla, inicio }) => {
+    for (; salto !== -1 && salto < inicio; salto = sql.indexOf('\n', salto + 1)) linea++;
+    return { archivo, regla, linea };
+  });
 }
