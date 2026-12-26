@@ -13,28 +13,37 @@ interface Opciones {
 export function crearManejador({ consultar, commit, esperaSaludMs = 5000, rutas = RUTAS }: Opciones): (peticion: Request) => Promise<Response> {
   return async peticion => {
     const { pathname } = new URL(peticion.url);
+    const registrar = (error: unknown) => console.error(`${peticion.method} ${pathname}: ${claseDeError(error)}`);
     if (pathname === '/salud') {
-      const bien = await contesta(consultar, esperaSaludMs);
+      const bien = await contesta(consultar, esperaSaludMs).then(() => true, error => { registrar(error); return false; });
       return Response.json({ estado: bien ? 'bien' : 'sin-base', commit }, { status: bien ? 200 : 503, headers: { 'cache-control': 'no-store' } });
     }
     const ruta = rutas[`${peticion.method} ${pathname}`];
     if (!ruta) return Response.json({ error: 'No existe' }, { status: 404 });
     try {
       return await ruta(peticion, consultar);
-    } catch {
+    } catch (error) {
+      registrar(error);
       return Response.json({ error: 'Error interno' }, { status: 500 });
     }
   };
 }
 
-/** Si la base responde a una consulta mínima antes de que pase la espera. */
-async function contesta(consultar: Consultar, esperaMs: number): Promise<boolean> {
+/** Lo único de un error que se puede registrar: su SQLSTATE, o su nombre si no lo tiene. El mensaje puede llevar datos. */
+function claseDeError(error: unknown): string {
+  if (!(error instanceof Error)) return 'desconocido';
+  const { code } = error as { code?: unknown };
+  return typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) ? code : error.name;
+}
+
+/** Hace una consulta mínima. Lanza si la base falla o no contesta antes de que pase la espera. */
+async function contesta(consultar: Consultar, esperaMs: number): Promise<void> {
   let reloj: ReturnType<typeof setTimeout> | undefined;
-  const espera = new Promise<false>(resolver => { reloj = setTimeout(() => resolver(false), esperaMs); });
+  const espera = new Promise<never>((_, rechazar) => {
+    reloj = setTimeout(() => rechazar(new DOMException('La base no contesta', 'TimeoutError')), esperaMs);
+  });
   try {
-    return await Promise.race([consultar('select 1').then(() => true), espera]);
-  } catch {
-    return false;
+    await Promise.race([consultar('select 1'), espera]);
   } finally {
     clearTimeout(reloj);
   }

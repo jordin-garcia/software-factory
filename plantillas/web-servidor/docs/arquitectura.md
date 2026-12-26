@@ -23,14 +23,17 @@ Las carpetas se crean cuando hacen falta.
 - **La lógica no conoce ninguna otra capa.** Tampoco React. Así se prueba sin navegador ni base.
 - **La interfaz no importa el servidor ni los datos.** Pide lo que necesita con `fetch` a `/api/`.
 - **Solo el servidor importa los datos.**
-- **Nadie importa el punto de entrada.**
+- **Solo `src/datos/` importa `@neondatabase/serverless`.**
+- **El servidor y los datos no importan nada de la interfaz.**
+- **Nadie importa el punto de entrada de la interfaz.**
 - **El código de producción no importa tests ni `pruebas/`.**
 - **Toda importación se resuelve.**
 
 ## Servidor
 
 - Cada ruta es una función en `src/servidor/` y se registra en `RUTAS`, en `src/servidor/rutas.ts`, con su método y su dirección: `'GET /api/visitas'`. Todas empiezan por `/api/`: el resto de direcciones, salvo `/salud`, son de la interfaz.
-- Una ruta recibe la `Request` y la conexión y devuelve una `Response` en JSON. Valida lo que llega de fuera. Si lanza, quien llama recibe un 500 sin detalles.
+- La dirección tiene que coincidir entera: no hay partes variables, y `DELETE /api/tareas/3` da 404. Los identificadores van en la consulta (`/api/tareas?id=3`) o en el cuerpo.
+- Una ruta recibe la `Request` y la conexión y devuelve una `Response` en JSON. Valida lo que llega de fuera. Si lanza, quien llama recibe un 500 sin detalles, y en el registro quedan solo la ruta y el código SQLSTATE o el nombre del error.
 - El servidor corre en Cloudflare Workers: no puede importar módulos de Node, y `npm run build` falla si lo hace. Cada petición tiene 10 ms de CPU; esperar a la base no cuenta.
 - `/salud` responde 200 con el commit desplegado, o 503 si la base no contesta. El despliegue depende de ella: no se cambia.
 
@@ -38,6 +41,8 @@ Las carpetas se crean cuando hacen falta.
 
 - Todo el SQL va en `src/datos/`. Cada función recibe la conexión como primer parámetro, de tipo `Consultar`.
 - Los valores van siempre como parámetros: `consultar('select total from visitas where dia = $1', [dia])`. Nunca se une texto para formar SQL.
+- **Tipos que llegan como texto**, también dentro de una lista: `bigint` (y con él `count(*)` y la suma de enteros), `numeric`, `date` (`'2026-01-02'`) y `timestamp` (`'2026-01-02 03:04:05'`). Para sumar un contador, antes `Number(total)`: si no, `'7' + 1` da `'71'`. `timestamptz` llega como `Date`. La base de pruebas devuelve lo mismo que producción.
+- **Al enviar valores**, el JSON va con `JSON.stringify(valor)` y las fechas como texto. Una lista de JavaScript se envía como lista de Postgres: en una columna `jsonb` la base de pruebas la acepta, pero Neon la rechaza.
 - La aplicación se conecta con el usuario `aplicacion`, que lee y escribe datos, pero no puede cambiar el esquema. Eso solo lo hacen las migraciones.
 
 ## Migraciones

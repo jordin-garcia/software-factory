@@ -217,13 +217,18 @@ test('desplegar.yml de web-estatica publica en Pages al fusionar en main o a man
 
 describe('reglas de arquitectura de web-servidor', () => {
   interface Lado { path?: string | string[]; pathNot?: string | string[] }
-  const { forbidden } = createRequire(import.meta.url)('../plantillas/web-servidor/.dependency-cruiser.cjs') as
-    { forbidden: { name: string; from: Lado; to: Lado & { circular?: boolean; couldNotResolve?: boolean } }[] };
+  const { forbidden, options } = createRequire(import.meta.url)('../plantillas/web-servidor/.dependency-cruiser.cjs') as {
+    forbidden: { name: string; from: Lado; to: Lado & { circular?: boolean; couldNotResolve?: boolean } }[];
+    options: { tsPreCompilationDeps?: boolean };
+  };
   const alguna = (patrones: string | string[], ruta: string) => [patrones].flat().some(p => new RegExp(p).test(ruta));
   const encaja = (l: Lado, ruta: string) => (!l.path || alguna(l.path, ruta)) && !(l.pathNot && alguna(l.pathNot, ruta));
   // Las reglas de ciclos y de importaciones que no existen no dependen de las rutas.
   const prohibida = (de: string, a: string) =>
     forbidden.some(r => !r.to.circular && !r.to.couldNotResolve && encaja(r.from, de) && encaja(r.to, a));
+
+  // Sin esto, `import type` se saltaría todas las reglas.
+  test('las importaciones de tipos también cuentan', () => expect(options.tsPreCompilationDeps).toBe(true));
 
   test.each([
     ['src/App.tsx', 'src/servidor/manejador.ts'], ['src/main.tsx', 'src/datos/visitas.ts'],
@@ -233,6 +238,12 @@ describe('reglas de arquitectura de web-servidor', () => {
     ['src/logica/fechas.ts', 'node_modules/react/index.js'],
     ['src/datos/visitas.ts', 'src/servidor/rutas.ts'],
     ['src/servidor/worker.ts', 'pruebas/base.ts'], ['src/App.tsx', 'pruebas/base.ts'],
+    ...['src/servidor/rutas.ts', 'src/datos/visitas.ts'].flatMap(de =>
+      ['src/componentes/Lista.tsx', 'src/App.tsx', 'src/main.tsx'].map(a => [de, a])),
+    ['src/componentes/Lista.tsx', 'src/App.tsx'], ['src/componentes/Lista.tsx', 'src/main.tsx'], ['src/App.tsx', 'src/main.tsx'],
+    ['src/App.test.tsx', 'src/main.tsx'], ['src/main.tsx', 'src/componentes/Lista.tsx'], ['src/main.tsx', 'src/logica/fechas.ts'],
+    ...['src/servidor/rutas.ts', 'src/App.tsx', 'src/componentes/Lista.tsx', 'src/logica/fechas.ts', 'pruebas/base.ts'].map(de =>
+      [de, 'node_modules/@neondatabase/serverless/index.d.ts']),
     ['src/servidor/worker.ts', 'src/servidor/manejador.test.ts'],
   ])('%s no puede importar %s', (de, a) => expect(prohibida(de, a)).toBe(true));
 
@@ -241,7 +252,9 @@ describe('reglas de arquitectura de web-servidor', () => {
     ['src/datos/visitas.ts', 'src/logica/fechas.ts'], ['src/App.tsx', 'src/componentes/Lista.tsx'],
     ['src/componentes/Lista.tsx', 'src/logica/fechas.ts'], ['src/logica/a.ts', 'src/logica/b.ts'],
     ['src/servidor/manejador.test.ts', 'pruebas/base.ts'], ['pruebas/servidor.ts', 'src/servidor/manejador.ts'],
-    ['pruebas/base.ts', 'src/datos/conexion.ts'],
+    ['pruebas/base.ts', 'src/datos/conexion.ts'], ['src/main.tsx', 'src/App.tsx'], ['src/main.tsx', 'src/estilos.css'],
+    ['src/datos/conexion.ts', 'node_modules/@neondatabase/serverless/index.d.ts'], ['src/datos/visitas.ts', 'src/datos/conexion.ts'],
+    ['src/componentes/Lista.tsx', 'src/componentes/Fila.tsx'], ['src/App.tsx', 'src/logica/fechas.ts'],
   ])('%s puede importar %s', (de, a) => expect(prohibida(de, a)).toBe(false));
 });
 
