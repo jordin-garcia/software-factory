@@ -1,10 +1,11 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
-  leerArbol, leerExcepciones, leerSquawk, migracionesNuevas, revisarArbol, revisarContenido, sinExcepciones, type Excepcion,
+  explicar, leerArbol, leerExcepciones, leerSquawk, migracionesNuevas, revisarArbol, revisarContenido, sinExcepciones, type Excepcion,
 } from '../plantillas/web-servidor/.github/despliegue/lib/migraciones.ts';
 
 const DESPLIEGUE = resolve('plantillas/web-servidor/.github/despliegue');
@@ -40,6 +41,9 @@ describe('revisarArbol', () => {
     ['anterior a la primera', [e('0000_a.sql'), e('0001_a.sql')]],
     ['la carpeta es un enlace', [{ ruta: 'migraciones', modo: '120000', blob: 'x' }]],
   ])('rechaza: %s', (_, pr) => expect(revisarArbol([e('0001_a.sql')], pr)).not.toEqual([]));
+
+  test('si falta una publicada, dice las dos salidas', () =>
+    expect(revisarArbol([e('0001_a.sql')], [])).toEqual([expect.stringMatching(/devuélvela a su sitio o actualiza la rama con main/)]));
 
   test('la primera es la 0001', () => expect(revisarArbol([], [e('0002_a.sql')])).toEqual([expect.stringContaining('0001')]));
 
@@ -86,7 +90,7 @@ describe('excepciones', () => {
       ['un elemento que no es un objeto', null], ['falta el motivo', { ...excepcion, motivo: undefined }], ['motivo en blanco', { ...excepcion, motivo: ' ' }],
       ['regla que no es texto', { ...excepcion, regla: ['ban-drop-column'] }], ['regla vacía', { ...excepcion, regla: '' }],
       ['clave desconocida', { ...excepcion, reglas: 'todas' }], ['migración con ruta', { ...excepcion, migracion: 'migraciones/0002_b.sql' }],
-      ['error de sintaxis', { ...excepcion, regla: 'syntax-error' }],
+      ...['syntax-error', 'transaction-nesting', 'sql-sin-cerrar'].map(regla => [regla, { ...excepcion, regla }] as const),
     ] as const).map(([nombre, x]) => [nombre, JSON.stringify([x])]),
   ])('lanza si no lo entiende: %s', (_, texto) => expect(() => leerExcepciones(texto)).toThrow(/excepciones\.json/));
 });
@@ -98,12 +102,41 @@ describe('leerSquawk', () => {
   // Squawk cuenta las líneas desde 0.
   test('con hallazgos', () => expect(leerSquawk(1, JSON.stringify([uno]), nuevas)).toEqual([{ archivo: '0002_b.sql', regla: 'ban-drop-column', linea: 2 }]));
 
-  test.each<[string, number | null, unknown]>([
+  test.each<[string, number | string | null, unknown]>([
     ['no es JSON', 0, 'todo bien'], ['vacío', 0, ''], ['no es una lista', 0, '{}'], ['falla sin hallazgos', 1, '[]'],
-    ['acaba bien con hallazgos', 0, [uno]], ['otro código', 2, [uno]], ['lo mata una señal', null, '[]'],
+    ['acaba bien con hallazgos', 0, [uno]], ['otro código', 2, [uno]], ['lo mata una señal', 'SIGKILL', '[]'],
     ['sin regla', 1, [{ ...uno, rule_name: undefined }]], ['de otro archivo', 1, [{ ...uno, file: '0009_z.sql' }]], ['elemento nulo', 1, [null]],
   ])('lanza si no se puede confiar en el resultado: %s', (_, codigo, salida) =>
     expect(() => leerSquawk(codigo, typeof salida === 'string' ? salida : JSON.stringify(salida), nuevas)).toThrow(/Squawk/));
+});
+
+test.each([[101, 'algo'], ['ENOENT', ''], ['SIGKILL', '[]']])('si Squawk falla, dice con qué terminó (%s) y no lo que escribió', (codigo, salida) => {
+  let mensaje = '';
+  try { leerSquawk(codigo, salida, []); } catch (error) { mensaje = (error as Error).message; }
+  expect(mensaje).toContain(String(codigo));
+  expect(mensaje).not.toContain('algo');
+});
+
+describe('explicar', () => {
+  const texto = (regla: string) => explicar({ archivo: '0002_b.sql', regla, linea: 3 });
+  test('las reglas de Squawk enlazan su página', () =>
+    expect(texto('ban-drop-column')).toMatch(/^0002_b\.sql, línea 3: .*ban-drop-column.*https:\/\/squawkhq\.com\/docs\/ban-drop-column/));
+  test.each(['bloque-opaco', 'borra-datos'])('%s dice qué hacer y quién escribe la excepción', regla => {
+    expect(texto(regla)).toMatch(new RegExp(`^0002_b\\.sql, línea 3: .*${regla}.*persona`));
+    expect(texto(regla)).not.toContain('squawkhq');
+  });
+  test.each(['sql-sin-cerrar', 'syntax-error', 'transaction-nesting'])('%s no ofrece excepción', regla => {
+    expect(texto(regla)).toContain(regla);
+    expect(texto(regla)).not.toMatch(/persona|squawkhq/);
+  });
+});
+
+// Node ejecuta los scripts quitando los tipos: `enum` o las propiedades en el constructor fallarían en el flujo.
+describe('sintaxis que Node puede ejecutar', () => {
+  const scripts = readdirSync(DESPLIEGUE, { recursive: true, encoding: 'utf8' }).filter(r => r.endsWith('.ts') && !r.includes('node_modules'));
+  test('hay scripts que mirar', () => expect(scripts.length).toBeGreaterThan(2));
+  test.each(scripts)('%s', ruta => expect(() => stripTypeScriptTypes(readFileSync(join(DESPLIEGUE, ruta), 'utf8'))).not.toThrow());
+  test.each(['enum A { B }', 'class A { constructor(private b: string) {} }'])('no vale: %s', codigo => expect(() => stripTypeScriptTypes(codigo)).toThrow());
 });
 
 describe('instalación', () => {
@@ -145,10 +178,10 @@ describe('revisar-migraciones.ts sobre un repositorio', () => {
   }
 
   /** Lo ejecuta como el CI, desde una subcarpeta del repositorio. */
-  function revisar(head: string, enMain = main) {
+  function revisar(head: string, enMain = main, despliegue = DESPLIEGUE) {
     git(['update-ref', 'refs/remotes/origin/main', enMain]);
     git(['update-ref', '--no-deref', 'HEAD', head]);
-    const r = spawnSync(process.execPath, [join(DESPLIEGUE, 'revisar-migraciones.ts')], { cwd: join(repo, 'sub'), encoding: 'utf8' });
+    const r = spawnSync(process.execPath, [join(despliegue, 'revisar-migraciones.ts')], { cwd: join(repo, 'sub'), encoding: 'utf8' });
     return { codigo: r.status, salida: r.stdout + r.stderr };
   }
 
@@ -245,16 +278,64 @@ describe('revisar-migraciones.ts sobre un repositorio', () => {
     }
   });
 
+  /** El script de verdad, en una copia con otro excepciones.json y con las dependencias que diga `modulos`. */
+  function revisarCon(excepciones: string, head: string, modulos = resolve('node_modules')) {
+    const copia = mkdtempSync(join(tmpdir(), 'despliegue-'));
+    cpSync(DESPLIEGUE, copia, { recursive: true, filter: ruta => !ruta.includes('node_modules') });
+    writeFileSync(join(copia, 'excepciones.json'), excepciones);
+    symlinkSync(modulos, join(copia, 'node_modules'), 'junction');
+    try {
+      return revisar(head, main, copia);
+    } finally {
+      // Primero el enlace: así nunca se borra lo que hay detrás.
+      unlinkSync(join(copia, 'node_modules'));
+      rmSync(copia, { recursive: true, force: true });
+    }
+  }
+  const permiso = (regla: string) => JSON.stringify([{ migracion: '0002_b.sql', regla, motivo: 'Prueba' }]);
+
+  test.each([['ban-drop-column', 'alter table v drop column b;'], ['borra-datos', 'delete from v;'], ['bloque-opaco', 'do $$ begin null; end $$;']])(
+    'una excepción de %s deja pasar su migración y no otra', (regla, sql) => {
+      expect(revisarCon(permiso(regla), commit(main, { 'migraciones/0002_b.sql': sql }))).toMatchObject({ codigo: 0 });
+      const otra = revisarCon(permiso(regla), commit(main, { 'migraciones/0002_b.sql': 'select 1;', 'migraciones/0003_c.sql': sql }));
+      expect(otra.codigo).toBe(1);
+      expect(otra.salida).toMatch(new RegExp(`0003_c\\.sql.*${regla}`));
+    });
+
+  test('un excepciones.json roto falla sin traza y sin perder el resto', () => {
+    const r = revisarCon('[,', commit(main, { 'migraciones/0002_b.sql': 'drop table v;', 'migraciones/9.md': 'x' }));
+    expect(r.codigo).toBe(1);
+    for (const texto of ['excepciones.json', '9.md', 'ban-drop-table']) expect(r.salida).toContain(texto);
+    expect(r.salida).not.toMatch(/^\s+at /m);
+  });
+
+  test('si Squawk no está, falla sin traza y sin perder el resto', () => {
+    const vacia = join(repo, 'vacia');
+    mkdirSync(vacia, { recursive: true });
+    const r = revisarCon('[]', commit(main, { 'migraciones/0002_b.sql': 'truncate v;' }), vacia);
+    expect(r.codigo).toBe(1);
+    for (const texto of ['Squawk', 'borra-datos']) expect(r.salida).toContain(texto);
+    expect(r.salida).not.toMatch(/^\s+at /m);
+  });
+
+  test('sin origin/main falla sin traza y dice qué falta', () => {
+    git(['update-ref', '-d', 'refs/remotes/origin/main']);
+    const r = spawnSync(process.execPath, [join(DESPLIEGUE, 'revisar-migraciones.ts')], { cwd: repo, encoding: 'utf8' });
+    expect(r.status).toBe(1);
+    expect(r.stdout + r.stderr).toContain('refs/remotes/origin/main');
+    expect(r.stdout + r.stderr).not.toMatch(/^\s+at /m);
+  });
+
   // Reglas de squawk.toml, con Squawk de verdad.
   test.each([
     ['alter table v add column m bigint;', null], ['create index i on v (total);', null],
     ['alter table v drop column m;', 'ban-drop-column'], ['drop table v;', 'ban-drop-table'],
     ['alter table v rename column a to b;', 'renaming-column'], ['alter table v add y bigint not null;', 'adding-required-field'],
-    ['commit; select 1;', 'transaction-nesting'],
+    ['commit; select 1;', 'transaction-nesting'], ['do $$ begin drop table v; end $$;', 'bloque-opaco'], ['truncate v;', 'borra-datos'],
   ])('Squawk: %s', (sql, regla) => {
     const r = revisar(commit(main, { 'migraciones/0002_b.sql': sql }));
     expect(r.codigo).toBe(regla ? 1 : 0);
-    const reglas = [...r.salida.matchAll(/regla ([a-z-]+)/g)].map(m => m[1]);
+    const reglas = [...r.salida.matchAll(/\(regla ([a-z-]+)\)/g)].map(m => m[1]);
     expect(reglas).toEqual(regla ? [regla] : []);
   });
 }, 60_000);

@@ -3,9 +3,9 @@
 
 /** Una entrada de `git ls-tree -r`. */
 export interface EntradaGit { ruta: string; modo: string; blob: string }
-/** Una regla de Squawk que no se cumple. */
+/** Una regla que no se cumple: de Squawk o de `sql.ts`. */
 export interface Hallazgo { archivo: string; regla: string; linea?: number }
-/** Un permiso escrito por una persona para que una migración se salte una regla de Squawk. */
+/** Un permiso escrito por una persona para que una migración se salte una regla. */
 export interface Excepcion { migracion: string; regla: string; motivo: string }
 
 const CARPETA = 'migraciones/';
@@ -36,7 +36,7 @@ export function revisarArbol(main: EntradaGit[], pr: EntradaGit[]): string[] {
     const nombre = mostrar(nombreDe(publicada.ruta));
     const actual = pr.find(e => e.ruta === publicada.ruta);
     if (!actual) {
-      problemas.push(`${nombre}: está en main y aquí falta. Una migración publicada no se borra ni se renombra: devuélvela a su sitio.`);
+      problemas.push(`${nombre}: está en main y aquí falta. Una migración publicada no se borra ni se renombra: devuélvela a su sitio o actualiza la rama con main.`);
     } else if (actual.blob !== publicada.blob || actual.modo !== publicada.modo) {
       problemas.push(`${nombre}: está en main y aquí ha cambiado. Una migración publicada no se edita: déjala como en main y añade otra.`);
     }
@@ -79,17 +79,20 @@ export function revisarContenido(nombre: string, sql: string): string[] {
     : [];
 }
 
-/** Los hallazgos de Squawk a partir de su código de salida y su JSON. Lanza si no se puede confiar en ellos. */
-export function leerSquawk(codigo: number | null, salida: string, nombres: string[]): Hallazgo[] {
+/**
+ * Los hallazgos de Squawk a partir de su JSON y de cómo terminó: su código de salida, la señal que lo mató o el error al arrancar.
+ * Lanza si no se puede confiar en ellos.
+ */
+export function leerSquawk(codigo: number | string | null, salida: string, nombres: string[]): Hallazgo[] {
   let lista: unknown;
   try {
     lista = JSON.parse(salida);
   } catch {
     // El error de JSON.parse incluye parte del texto.
-    throw new Error('Squawk no ha devuelto JSON');
+    throw new Error(`Squawk no ha devuelto JSON (terminó con ${codigo})`);
   }
   // Acaba con 0 si no encuentra nada y con 1 si encuentra algo.
-  if (!Array.isArray(lista) || codigo !== (lista.length > 0 ? 1 : 0)) throw new Error('El resultado de Squawk no cuadra con su código de salida');
+  if (!Array.isArray(lista) || codigo !== (lista.length > 0 ? 1 : 0)) throw new Error(`El resultado de Squawk no cuadra con cómo terminó (${codigo})`);
   return lista.map((h: { file?: unknown; line?: unknown; rule_name?: unknown } | null) => {
     if (typeof h?.file !== 'string' || !nombres.includes(h.file) || typeof h.rule_name !== 'string' || typeof h.line !== 'number') {
       throw new Error('No se entiende un hallazgo de Squawk');
@@ -97,6 +100,9 @@ export function leerSquawk(codigo: number | null, salida: string, nombres: strin
     return { archivo: h.file, regla: h.rule_name, linea: h.line + 1 };
   });
 }
+
+/** Reglas sin excepción posible: con ellas no se sabe qué hace el resto del archivo, o se sale de la transacción de la migración. */
+const SIN_EXCEPCION = ['syntax-error', 'transaction-nesting', 'sql-sin-cerrar'];
 
 /** Lee `excepciones.json`. Lanza si algo no se entiende: una excepción mal escrita no puede pasar por buena. */
 export function leerExcepciones(texto: string): Excepcion[] {
@@ -113,8 +119,7 @@ export function leerExcepciones(texto: string): Excepcion[] {
       || typeof motivo !== 'string' || motivo.trim() === '' || Object.keys(resto).length > 0) {
       throw new Error(`excepciones.json: el elemento ${i + 1} debe tener solo migracion (NNNN_nombre.sql), regla y motivo, y ninguno vacío`);
     }
-    // Lo que Squawk no entiende, no lo analiza.
-    if (regla === 'syntax-error') throw new Error('excepciones.json: un error de sintaxis no admite excepción');
+    if (SIN_EXCEPCION.includes(regla)) throw new Error(`excepciones.json: la regla ${regla} no admite excepción`);
     return { migracion, regla, motivo };
   });
 }
@@ -122,4 +127,20 @@ export function leerExcepciones(texto: string): Excepcion[] {
 /** Los hallazgos que no cubre ninguna excepción. */
 export function sinExcepciones(hallazgos: Hallazgo[], excepciones: Excepcion[]): Hallazgo[] {
   return hallazgos.filter(h => !excepciones.some(x => x.migracion === h.archivo && x.regla === h.regla && x.motivo.trim() !== ''));
+}
+
+const PEDIR_EXCEPCION = 'Si la tarea lo necesita, dilo en el resumen: la excepción la escribe una persona.';
+const EXPLICACIONES: Record<string, string> = {
+  'bloque-opaco': `aquí no se puede comprobar qué cambia (do, call, set, reset, drop owned, o crear una función, un procedimiento o una regla). Escribe los cambios como sentencias SQL normales. ${PEDIR_EXCEPCION}`,
+  'borra-datos': `borra datos, y eso no se puede revertir. Quita el truncate o el delete. ${PEDIR_EXCEPCION}`,
+  'sql-sin-cerrar': 'hay una comilla, un $$ o un comentario que no se cierra. Ciérralo.',
+  'syntax-error': 'Squawk no entiende el SQL. Corrige la sintaxis.',
+  'transaction-nesting': 'cada migración ya va en su propia transacción. Quita begin, commit y rollback.',
+};
+
+/** Qué pasa y qué hacer, para quien lo lea en el registro. */
+export function explicar({ archivo, regla, linea }: Hallazgo): string {
+  const texto = Object.hasOwn(EXPLICACIONES, regla) ? EXPLICACIONES[regla]
+    : `Squawk no lo admite. Qué es y cómo evitarlo: https://squawkhq.com/docs/${regla}`;
+  return `${archivo}, línea ${linea ?? '?'}: (regla ${regla}) ${texto}`;
 }

@@ -21,7 +21,7 @@ const ARCHIVOS_PROPIOS: Record<Plantilla, string[]> = {
   'web-estatica': ['.github/workflows/desplegar.yml'],
   'web-servidor': ['vite.servidor.config.ts', 'src/datos/conexion.ts', 'src/servidor/manejador.ts', 'src/servidor/worker.ts',
     'pruebas/base.ts', 'pruebas/servidor.ts',
-    ...['package.json', 'package-lock.json', 'squawk.toml', 'excepciones.json', 'revisar-migraciones.ts', 'lib/migraciones.ts', 'lib/rol.ts']
+    ...['package.json', 'package-lock.json', 'squawk.toml', 'excepciones.json', 'revisar-migraciones.ts', 'lib/migraciones.ts', 'lib/rol.ts', 'lib/sql.ts']
       .map(a => `.github/despliegue/${a}`)],
 };
 const TRABAJOS_PROPIOS: Record<Plantilla, string[]> = { 'web-estatica': [], 'web-servidor': ['migraciones'] };

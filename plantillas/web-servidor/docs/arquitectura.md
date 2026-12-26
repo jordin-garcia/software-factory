@@ -51,9 +51,12 @@ Las carpetas se crean cuando hacen falta.
 - Una migración publicada, que ya está en `main`, nunca se edita, renombra ni borra. Para corregirla se añade otra.
 - **Debe funcionar también con la versión anterior del código**: se aplica antes de desplegar la nueva, y permite volver atrás sin tocar la base. Por eso no borra ni renombra tablas o columnas, y una columna nueva es opcional o tiene un valor por defecto.
 - No puede llevar `begin` ni `commit`: cada migración ya va en su propia transacción.
-- Las columnas nuevas usan `bigint`, `text` y `timestamptz`, y los identificadores, `generated always as identity`. Squawk rechaza `int`, `serial`, `varchar(n)` y `timestamp`.
-- No puede contener `squawk-`, ni siquiera en un comentario: así se silencia Squawk. Si una regla estorba, dilo en el resumen: las excepciones las escribe una persona.
-- **Squawk no lo ve todo.** No mira dentro de los bloques `do` ni de las funciones, y deja pasar `truncate`, `delete` y `update`. No los uses para hacer algo que estas reglas prohíben. Si la tarea necesita borrar o cambiar datos, dilo en el resumen.
+- Para enteros, textos y fechas con hora, usa `bigint`, `text` y `timestamptz`, y para los identificadores, `generated always as identity`: Squawk rechaza `int`, `serial`, `varchar(n)` y `timestamp`. Los demás tipos, como `boolean`, `date` o `numeric`, valen.
+- Añadir un `check` a una tabla que ya existe falla con `constraint-missing-not-valid`: bloquea la tabla mientras lo comprueba. Se añade con `not valid` y se comprueba en la migración siguiente, con `alter table … validate constraint …`.
+- No puede contener `squawk-`, ni siquiera en un comentario: así se silencia Squawk. Si una regla estorba, dilo en el resumen: las [excepciones](calidad.md#excepciones-de-migraciones) las escribe una persona.
+- **No borra datos**: ni `truncate`, ni `delete from`, ni `merge … then delete`.
+- **Solo lleva sentencias que se puedan comprobar.** Se rechazan `do`, `call`, `set`, `reset`, `drop owned` y crear funciones, procedimientos o reglas (`create rule`), porque esconden lo que hacen.
+- `update` sí vale, por ejemplo para rellenar una columna nueva. El check no lo mira, y sobrescribir datos no se puede revertir: lo valora quien aprueba el PR. Si tu migración lleva uno, dilo en el resumen.
 
 ## Tests
 

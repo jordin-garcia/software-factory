@@ -10,20 +10,20 @@ Cada PR pasa estos checks obligatorios. Están en `.github/workflows/` y no se p
 | `e2e` | Las pruebas de extremo a extremo pasan contra la compilación, con una base en memoria | `npm run e2e` |
 | `estatico` | Semgrep no encuentra patrones inseguros y OSV-Scanner no encuentra dependencias con vulnerabilidades conocidas | — |
 | `secretos` | Gitleaks no encuentra credenciales en el historial | — |
-| `migraciones` | Las migraciones cumplen las [reglas](arquitectura.md#migraciones) y Squawk no encuentra operaciones peligrosas | — |
+| `migraciones` | Las migraciones cumplen las [reglas](arquitectura.md#migraciones) y ni Squawk ni las reglas propias encuentran operaciones peligrosas | — |
 | `vista-previa` | El PR se despliega con su propia base de pruebas, `/salud` responde y las pruebas de extremo a extremo pasan contra ese despliegue | — |
 
 Además, la factory añade dos checks propios: `factory/clasificador` (riesgo y tamaño del diff) y `factory/aprobacion` (la puerta de aprobación).
 
 ## Excepciones de `migraciones`
 
-Las escribe una persona, en `.github/despliegue/excepciones.json`. Cada una vale para una migración y una regla de Squawk, y lleva su motivo:
+Las escribe una persona, en `.github/despliegue/excepciones.json`. Cada una vale para una migración y una regla, y lleva su motivo. La regla es la que nombra el check: una de Squawk o una de las propias, `borra-datos` y `bloque-opaco`.
 
 ```json
 [{ "migracion": "0007_quitar_total.sql", "regla": "ban-drop-column", "motivo": "El código dejó de usarla en la 0006" }]
 ```
 
-No hay excepción para cambiar una migración publicada, para la numeración, para los comentarios `squawk-` ni para un error de sintaxis.
+No hay excepción para cambiar una migración publicada, para la numeración, para los comentarios `squawk-` ni para las reglas `syntax-error`, `sql-sin-cerrar` y `transaction-nesting`.
 
 ## Qué es un buen test
 
