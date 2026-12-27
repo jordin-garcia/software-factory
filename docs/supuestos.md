@@ -925,6 +925,29 @@ Tarea 6 del [plan de la plantilla con servidor](superpowers/plans/2026-12-25-web
 
 **Pendiente:** un `.gitattributes` en la raíz sigue cambiando cómo se descargan los scripts, aunque él no se descargue. No permite elegir qué se ejecuta, pero puede dejar sin funcionar `desplegar` y `revertir` hasta que se corrija.
 
+## Vista previa por PR (fase 4, 2026-12-27)
+
+Tarea 7 del [plan de la plantilla con servidor](superpowers/plans/2026-12-25-web-con-servidor.md). Se probó en local, sin cuentas ni claves: los scripts enteros con Neon, GitHub y `/salud` de mentira, y `wrangler preview` y `wrangler preview delete` de la versión 4.177.0 contra una API falsa. **Contra Cloudflare y Neon no se ha probado:** lo hace la tarea 9.
+
+**Decisiones:**
+
+- **Una rama nueva en cada ejecución.** Se borra la de antes y se crea otra desde la principal del proyecto de pruebas. Crear y borrar esperan a que Neon termine, hasta 2 minutos.
+- **La vista previa solo recibe la conexión del usuario `aplicacion`,** con una clave aleatoria en cada ejecución. La del dueño no sale del script.
+- **Al cerrar el PR** se borra primero la vista previa y después la rama. Si falla lo primero, la rama se queda y la limpieza diaria lo vuelve a intentar.
+- **La limpieza diaria** comprueba que cada PR sigue cerrado justo antes de borrar lo suyo.
+- **El check `vista-previa` corre siempre** y exige que compilar y desplegar hayan ido bien. En el PR de un fork queda en rojo. También falla si no llega la dirección: Playwright probaría la compilación local y saldría verde.
+
+**La API de Neon** se tomó del paquete oficial `@neondatabase/api-client` 2.7.3, porque desde aquí no se llega a su documentación. Quedan sin confirmar:
+
+- si el estado `failed` de una operación es definitivo: se sigue esperando hasta el límite;
+- el código HTTP al pasar de 10 ramas: el mensaje lo sugiere como causa posible en los errores 4xx.
+
+**Límites que se aceptan:**
+
+- **La dirección de la vista previa es la misma para todas las ejecuciones de un PR.** Si se relanza a mano una ejecución antigua y después solo los trabajos fallidos de la nueva, las pruebas corren contra el commit antiguo. Se relanza siempre el flujo entero.
+- Si un PR se reabre en el instante entre la última comprobación y el borrado, pierde su vista previa. Se arregla relanzando `vista-previa`.
+- Si falla la creación de la rama y después también el borrado al cerrar, la vista previa se queda publicada sin base. Hay que relanzar esa limpieza a mano.
+
 ## Restos de los experimentos
 
 Estado tras la limpieza del 2026-11-26:

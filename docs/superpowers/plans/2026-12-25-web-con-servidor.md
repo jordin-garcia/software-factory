@@ -420,7 +420,7 @@ export function urlVistaPrevia(json: string): string;           // preview.urls[
 export function esVistaPreviaInexistente(salida: string): boolean;
 ```
 
-- [ ] **Step 1: Escribir los tests**
+- [x] **Step 1: Escribir los tests**
 
 ```ts
 test('recrea la rama si ya existía', …)                              // borrar antes de crear
@@ -442,11 +442,11 @@ expect(final.environment).toBeUndefined();
 expect(desplegar.if).toContain('github.event.pull_request.head.repo.full_name == github.repository');
 ```
 
-- [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implementar `vista-previa.ts` en un solo proceso, para que ninguna clave pase entre pasos: rama `pr-<n>`, clave aleatoria de 32 bytes en hexadecimal registrada con `::add-mask::`, `sentenciasRol(clave)`, migraciones, `wrangler preview` con un archivo de secretos temporal que se borra siempre, y `esperarSalud`. Deja la dirección como salida.
-- [ ] **Step 4:** Escribir `vista-previa.yml`, con `pull_request` (`opened`, `reopened`, `synchronize`). `compilar` no tiene secretos. `desplegar` usa el entorno `vista-previa`, con la dirección como `url`, que GitHub muestra en el PR. El trabajo `vista-previa` ejecuta los e2e con `URL_BASE`, sin secretos.
-- [ ] **Step 5:** Escribir `limpiar-vistas-previas.yml`: `pull_request` (`closed`) para ese PR y `schedule` diario para los que queden. Va aparte porque, al cerrarse el PR, dentro de `vista-previa.yml` publicaría un check saltado. Los dos usan `concurrency` por número de PR, sin cancelar. Solo lee los PR abiertos con `pull-requests: read`.
-- [ ] **Step 6:** Run. Expected: PASS. Commit `feat: vista previa por PR con su propia base`.
+- [x] **Step 2:** Run. Expected: FAIL.
+- [x] **Step 3:** Implementar `vista-previa.ts` en un solo proceso, para que ninguna clave pase entre pasos: rama `pr-<n>`, clave aleatoria de 32 bytes en hexadecimal registrada con `::add-mask::`, `sentenciasRol(clave)`, migraciones, `wrangler preview` con un archivo de secretos temporal que se borra siempre, y `esperarSalud`. Deja la dirección como salida.
+- [x] **Step 4:** Escribir `vista-previa.yml`, con `pull_request` (`opened`, `reopened`, `synchronize`). `compilar` no tiene secretos. `desplegar` usa el entorno `vista-previa`, con la dirección como `url`, que GitHub muestra en el PR. El trabajo `vista-previa` ejecuta los e2e con `URL_BASE`, sin secretos.
+- [x] **Step 5:** Escribir `limpiar-vistas-previas.yml`: `pull_request` (`closed`) para ese PR y `schedule` diario para los que queden. Va aparte porque, al cerrarse el PR, dentro de `vista-previa.yml` publicaría un check saltado. Los dos usan `concurrency` por número de PR, sin cancelar. Solo lee los PR abiertos con `pull-requests: read`.
+- [x] **Step 6:** Run. Expected: PASS. Commit `feat: vista previa por PR con su propia base`.
 
 **Notas de lo ya construido**
 
@@ -503,6 +503,10 @@ test('nuevo-proyecto ofrece las plantillas conocidas, con web-estatica por defec
 - `README.md` solo nombra `web-estatica`.
 - Documentar `revertir`: sin versión elige la publicada antes de la activa, que puede ser una que ya falló. Si no está sana, vuelve a la que había y termina en rojo con la lista de versiones que se pueden pedir.
 - Documentar qué hacer con `revertir` después de rotar `BASE_URL`: Wrangler acepta solo volver a una versión con otro secreto, y no se sabe qué valor queda.
+- El Worker de las vistas previas se llama `<proyecto>-pruebas`. Si no existe, `wrangler preview` intenta crearlo, y el rol `Editor` no puede: hay que crearlo antes.
+- El proyecto de Neon de las pruebas debe tener una sola base. Con 10 ramas no se pueden crear más: hay que cerrar algún PR.
+- Documentar que `vista-previa` se relanza entero, no solo los trabajos fallidos: la dirección es la misma para todas las ejecuciones de un PR, y las pruebas podrían correr contra otro commit.
+- Documentar que, si falla la limpieza al cerrar un PR y ya no queda su rama, hay que relanzarla a mano: la diaria busca por ramas.
 - Cuando Wrangler falla, el registro solo dice la orden y el código. Para saber la causa hay que repetir la orden a mano.
 - Los proyectos nuevos de Neon usan Postgres 18: revisar el `pg_version` de `squawk.toml`, que dice `17.0`.
 
