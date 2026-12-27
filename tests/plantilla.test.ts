@@ -252,6 +252,12 @@ test('el check de migraciones instala sus herramientas aunque la raíz tenga un 
   }
 });
 
+// La orden tsx abre un socket en la carpeta temporal, y el sandbox del implementador no lo deja: sin esto no puede pasar los e2e.
+test('el servidor local de web-servidor arranca sin la orden tsx', () => {
+  const { scripts } = JSON.parse(lector('web-servidor').leer('package.json')) as { scripts: Record<string, string> };
+  expect(scripts.preview).toBe('node --import tsx pruebas/servidor.ts');
+});
+
 describe('reglas de arquitectura de web-servidor', () => {
   interface Lado { path?: string | string[]; pathNot?: string | string[] }
   const { forbidden, options } = createRequire(import.meta.url)('../plantillas/web-servidor/.dependency-cruiser.cjs') as {

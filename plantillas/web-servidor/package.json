@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build && vite build --config vite.servidor.config.ts",
-    "preview": "tsx pruebas/servidor.ts",
+    "preview": "node --import tsx pruebas/servidor.ts",
     "tipos": "tsc --noEmit",
     "lint": "eslint .",
     "arquitectura": "depcruise src --config .dependency-cruiser.cjs",
