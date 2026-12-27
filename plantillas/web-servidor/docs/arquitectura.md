@@ -31,7 +31,7 @@ Las carpetas se crean cuando hacen falta.
 
 ## Servidor
 
-- Cada ruta es una función en `src/servidor/` y se registra en `RUTAS`, en `src/servidor/rutas.ts`, con su método y su dirección: `'GET /api/visitas'`. Todas empiezan por `/api/`: el resto de direcciones, salvo `/salud`, son de la interfaz.
+- Cada ruta es una función de tipo `Ruta` (`src/servidor/ruta.ts`), en su propio archivo de `src/servidor/`, y se registra en `RUTAS`, en `src/servidor/rutas.ts`, con su método y su dirección: `'GET /api/visitas'`. Todas empiezan por `/api/`: el resto de direcciones, salvo `/salud`, son de la interfaz.
 - La dirección tiene que coincidir entera: no hay partes variables, y `DELETE /api/tareas/3` da 404. Los identificadores van en la consulta (`/api/tareas?id=3`) o en el cuerpo.
 - Una ruta recibe la `Request` y la conexión y devuelve una `Response` en JSON. Valida lo que llega de fuera. Si lanza, quien llama recibe un 500 sin detalles, y en el registro quedan solo la ruta y el código SQLSTATE o el nombre del error.
 - El servidor corre en Cloudflare Workers: no puede importar módulos de Node, y `npm run build` falla si lo hace. Cada petición tiene 10 ms de CPU; esperar a la base no cuenta.

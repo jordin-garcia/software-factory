@@ -267,6 +267,14 @@ describe('reglas de arquitectura de web-servidor', () => {
   // Sin esto, `import type` se saltaría todas las reglas.
   test('las importaciones de tipos también cuentan', () => expect(options.tsPreCompilationDeps).toBe(true));
 
+  // Si estuviera en rutas.ts, que importa cada ruta, una ruta en su propio archivo no podría usarlo sin formar un ciclo.
+  test('el tipo Ruta está en un módulo que no importa nada del servidor', () => {
+    const { leer } = lector('web-servidor');
+    expect(leer('src/servidor/ruta.ts')).toContain('export type Ruta =');
+    expect([...leer('src/servidor/ruta.ts').matchAll(/ from '([^']+)'/g)].map(m => m[1])).toEqual(['../datos/conexion']);
+    expect(leer('src/servidor/rutas.ts')).not.toContain('export type Ruta');
+  });
+
   test.each([
     ['src/App.tsx', 'src/servidor/manejador.ts'], ['src/main.tsx', 'src/datos/visitas.ts'],
     ['src/componentes/Lista.tsx', 'src/servidor/rutas.ts'], ['src/componentes/Lista.tsx', 'src/datos/conexion.ts'],

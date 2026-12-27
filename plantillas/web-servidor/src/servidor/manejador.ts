@@ -1,5 +1,6 @@
 import type { Consultar } from '../datos/conexion';
-import { RUTAS, type Ruta } from './rutas';
+import type { Ruta } from './ruta';
+import { RUTAS } from './rutas';
 
 interface Opciones {
   consultar: Consultar;
