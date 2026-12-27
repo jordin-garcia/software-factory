@@ -1,6 +1,6 @@
 # Pruebas de la fase 4: la plantilla con servidor
 
-Tarea 9 del [plan](superpowers/plans/2026-12-25-web-con-servidor.md), en curso. Se prueba en [`prueba-servidor`](https://github.com/jordin-garcia/prueba-servidor), creado con `nuevo-proyecto`. Las horas son UTC, del 2026-12-27.
+Tarea 9 del [plan](superpowers/plans/2026-12-25-web-con-servidor.md), terminada. Se probó en [`prueba-servidor`](https://github.com/jordin-garcia/prueba-servidor), creado con `nuevo-proyecto`. Las horas son UTC, del 2026-12-27.
 
 ## Crear y desplegar
 
@@ -40,6 +40,16 @@ El [PR #6](https://github.com/jordin-garcia/prueba-servidor/pull/6) hacía falla
 | 03:59 | `revertir` a la versión de antes de corregir `BASE_URL`: 503, y vuelve a la que había | [run](https://github.com/jordin-garcia/prueba-servidor/actions/runs/52053755324) |
 | 04:02 | `desplegar` publica otra vez `main`, en verde | [run](https://github.com/jordin-garcia/prueba-servidor/actions/runs/52054081278) |
 
+## Los proyectos que ya existían
+
+[`actualizar-despachador`](https://github.com/jordin-garcia/software-factory/actions/runs/52059592448) llevó los tres proyectos a `a78b18d`. La puerta los clasificó y esperó la aprobación, también en `prueba-servidor`, que tiene más checks obligatorios. A petición de la persona operadora, los revisó y aprobó un agente con su cuenta. Se fusionaron sin ventana de `enforce_admins`.
+
+| Proyecto | PR | `ci` en `main` | `desplegar` en `main` |
+|---|---|---|---|
+| `panel` | [#48](https://github.com/jordin-garcia/panel/pull/48) | [verde](https://github.com/jordin-garcia/panel/actions/runs/52060182829) | [verde](https://github.com/jordin-garcia/panel/actions/runs/52060182843) |
+| `proyecto-prueba` | [#45](https://github.com/jordin-garcia/proyecto-prueba/pull/45) | [verde](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/52060187997) | [verde](https://github.com/jordin-garcia/proyecto-prueba/actions/runs/52060187786) |
+| `prueba-servidor` | [#8](https://github.com/jordin-garcia/prueba-servidor/pull/8) | [verde](https://github.com/jordin-garcia/prueba-servidor/actions/runs/52060192520) | [verde](https://github.com/jordin-garcia/prueba-servidor/actions/runs/52060192411) |
+
 ## Lo que se encontró
 
 - **Cada versión de un Worker conserva el secreto que tenía.** Volver a una anterior al cambio de `BASE_URL` recupera el valor viejo.
@@ -47,6 +57,6 @@ El [PR #6](https://github.com/jordin-garcia/prueba-servidor/pull/6) hacía falla
 - **Una ruta en su propio archivo formaba un ciclo de importaciones**, porque el tipo `Ruta` estaba en `rutas.ts`. Ahora está en `ruta.ts`.
 - **La versión que crea un cambio de secreto con Wrangler no lleva mensaje**, como suponía la guía.
 
-## Pendiente
+## Sin comprobar
 
-- `ci` y `desplegar` de `panel` y `proyecto-prueba` tras actualizar su despachador.
+Los recursos se crearon con los conectores, no siguiendo la guía en las consolas. Quedan en [supuestos.md](supuestos.md) los pasos de esas consolas, la salida de la guía si Wrangler rechaza el cambio de `BASE_URL` (no lo rechazó) y que reiniciar el cómputo de Neon cierre las sesiones abiertas.

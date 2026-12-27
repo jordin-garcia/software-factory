@@ -521,8 +521,8 @@ test('nuevo-proyecto ofrece las plantillas conocidas, con web-estatica por defec
 - [x] **Step 4:** Con permiso, fusionar por la salida de emergencia un cambio que haga fallar `/salud` solo en producción. Expected: vuelve sola a la versión anterior y `desplegar` termina en rojo. Deshacerlo con otro PR.
 - [x] **Step 5:** Lanzar `revertir` sin versión. Expected: `/salud` responde con el commit anterior. Volver a lanzar `desplegar`.
 - [x] **Step 6:** Revisar los registros públicos de todas esas ejecuciones. Expected: ninguna credencial, dirección de base ni dato.
-- [ ] **Step 7:** Comprobar que `panel` y `proyecto-prueba` siguen con `ci` y `desplegar` en verde tras actualizar su despachador, con permiso.
-- [ ] **Step 8:** Commit `docs: pruebas de la fase 4, la plantilla con servidor`.
+- [x] **Step 7:** Comprobar que `panel` y `proyecto-prueba` siguen con `ci` y `desplegar` en verde tras actualizar su despachador, con permiso.
+- [x] **Step 8:** Commit `docs: pruebas de la fase 4, la plantilla con servidor`.
 
 **Notas de lo ya construido**
 

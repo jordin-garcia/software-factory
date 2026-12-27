@@ -960,7 +960,7 @@ Tarea 8 del [plan de la plantilla con servidor](superpowers/plans/2026-12-25-web
 - **`squawk.toml` dice `18.0`.** Squawk 2.77.0 también acepta `99.0`: que lo acepte no demuestra que tenga reglas para la 18.
 - **`ci.yml` no se copia** al llevar arreglos a un proyecto: puede tener cambios suyos, y se compara a mano.
 
-**Para comprobar en la tarea 9** (lo ya confirmado está en [pruebas-fase-4.md](pruebas-fase-4.md)):
+**Sin comprobar después de la tarea 9** (lo confirmado está en [pruebas-fase-4.md](pruebas-fase-4.md)):
 
 - los pasos de las consolas de Cloudflare y Neon, que la guía describe por su resultado, y que el editor de SQL de Neon admita el bloque `do`;
 - la salida de la guía si Wrangler rechaza el cambio de `BASE_URL` (`versions secret put` y `versions deploy`): solo se ha leído en su código;
