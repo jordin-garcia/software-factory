@@ -1,8 +1,5 @@
-import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
   configuracion, leerVersiones, versionActiva, versionAnterior, type Version,
@@ -10,12 +7,10 @@ import {
 import { desplegar, revertir, type EfectosDespliegue } from '../plantillas/web-servidor/.github/despliegue/lib/despliegue.ts';
 import { ErrorDespliegue } from '../plantillas/web-servidor/.github/despliegue/lib/errores.ts';
 import { esperarSalud } from '../plantillas/web-servidor/.github/despliegue/lib/salud.ts';
-import { sentenciasRol } from '../plantillas/web-servidor/.github/despliegue/lib/rol.ts';
+import { BASE, CREDENCIALES, crearEscenario, SECRETO, sha, type Escenario } from './fixtures/scripts-despliegue.ts';
 
 const fixture = (nombre: string) => readFileSync(join('tests/fixtures/wrangler', nombre), 'utf8');
-const sha = (letra: string) => letra.repeat(40);
 const version = (id: string, commit: string | null): Version => ({ id, commit, creada: '2026-12-26T00:00:00Z' });
-const SECRETO = 'dato-privado';
 
 describe('salidas de Wrangler', () => {
   test('la configuración no compila nada y solo pasa por el Worker /api/ y /salud', () =>
@@ -292,91 +287,14 @@ describe('revertir', () => {
   });
 });
 
-// Los scripts enteros, con `node` y sin red. Son de mentira Wrangler, la base (PGlite), `fetch` y el reloj.
+// Los scripts enteros, con `node` y sin red. Lo que tienen de mentira está en fixtures/scripts-despliegue.ts.
 describe('los scripts', { timeout: 90_000 }, () => {
-  const ORIGEN = 'plantillas/web-servidor/.github/despliegue';
-  const CREDENCIALES = {
-    WORKER: 'tienda', CLOUDFLARE_ACCOUNT_ID: 'cuenta', CLOUDFLARE_SUBDOMINIO: 'equipo', CLOUDFLARE_API_TOKEN: 'token-secreto',
-  };
-  const BASE = 'postgresql://dueno:clave-secreta@localhost/tienda';
+  let escenario: Escenario;
   let dir = '';
-  const despliegue = () => join(dir, '.github/despliegue');
-  const escribir = (ruta: string, texto: string) => {
-    mkdirSync(join(dir, ruta, '..'), { recursive: true });
-    writeFileSync(join(dir, ruta), texto);
-  };
-
-  const WRANGLER = `
-const fs = require('node:fs'), path = require('node:path');
-const estado = path.join(__dirname, '../../../../../estado.json');
-const e = JSON.parse(fs.readFileSync(estado, 'utf8'));
-const [a, b] = process.argv.slice(2);
-const opcion = n => process.argv[process.argv.indexOf(n) + 1];
-const config = process.argv.includes('--config') ? opcion('--config') : null;
-e.llamadas.push({ args: process.argv.slice(2), env: process.env, cwd: process.cwd(), config, configuracion: config && JSON.parse(fs.readFileSync(config, 'utf8')) });
-if (a === 'versions') console.log(JSON.stringify(e.versiones.map(([id, m]) => ({ id, metadata: { created_on: 'hoy' }, annotations: m ? { 'workers/message': m } : {} }))));
-if (a === 'deployments') console.log(JSON.stringify({ versions: [{ version_id: e.activa, percentage: 100 }] }));
-if (a === 'rollback') e.activa = b;
-if (a === 'deploy') { e.versiones.push(['nueva', opcion('--message')]); e.activa = 'nueva'; }
-fs.writeFileSync(estado, JSON.stringify(e));
-if (e.falla === a) { console.log('${SECRETO}'); console.error('${SECRETO}'); process.exit(3); }
-`;
-  // `query` sin valores admite varias sentencias, como el de verdad.
-  const PG = `
-import { PGlite } from ${JSON.stringify(import.meta.resolve('@electric-sql/pglite'))};
-class DatabaseError extends Error {}
-class Client {
-  on() {}
-  async connect() { this.base = new PGlite(); await this.base.exec(${JSON.stringify(sentenciasRol(null))}); }
-  async query(sql, valores) { return valores ? this.base.query(sql, valores) : (await this.base.exec(sql)).at(-1) ?? { rows: [] }; }
-  async end() { await this.base.close(); }
-}
-export default { Client, DatabaseError };
-`;
-  const PRECARGA = `
-import { readFileSync } from 'node:fs';
-import { syncBuiltinESMExports } from 'node:module';
-import timers from 'node:timers/promises';
-let ms = 0;
-Date.now = () => ms;
-timers.setTimeout = async n => { ms += n; };
-syncBuiltinESMExports();
-globalThis.fetch = async url => {
-  const e = JSON.parse(readFileSync(${JSON.stringify('ESTADO')}, 'utf8'));
-  const commit = e.versiones.find(([id]) => id === e.activa)[1];
-  if (url !== 'https://tienda.equipo.workers.dev/salud') throw new Error('Dirección inesperada');
-  return Response.json({ commit }, { status: e.enfermos?.includes(commit) ? 503 : 200 });
-};
-`;
-
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), 'despliegue-'));
-    cpSync(ORIGEN, despliegue(), { recursive: true });
-    escribir('.github/despliegue/node_modules/wrangler/package.json', '{"name":"wrangler","type":"commonjs"}');
-    escribir('.github/despliegue/node_modules/wrangler/bin/wrangler.js', WRANGLER);
-    escribir('.github/despliegue/node_modules/pg/package.json', '{"name":"pg","type":"module","exports":"./index.js"}');
-    escribir('.github/despliegue/node_modules/pg/index.js', PG);
-    escribir('precarga.mjs', PRECARGA.replace('"ESTADO"', JSON.stringify(join(dir, 'estado.json'))));
-    escribir('migraciones/0001_visitas.sql', 'create table visitas (total bigint);');
-    escribir('artefacto/servidor/index.js', 'export default {};');
-    escribir('artefacto/interfaz/index.html', '<p>');
-    mkdirSync(join(dir, 'tmp'));
-  });
-  afterEach(() => rmSync(dir, { recursive: true, force: true }));
-
-  function ejecutar(script: string, env: Record<string, string>, estado: object = {}) {
-    writeFileSync(join(dir, 'estado.json'), JSON.stringify({ versiones: [['v1', sha('a')], ['v2', sha('b')]], activa: 'v2', llamadas: [], ...estado }));
-    const r = spawnSync(process.execPath, ['--import', pathToFileURL(join(dir, 'precarga.mjs')).href, `${script}.ts`], {
-      cwd: despliegue(), encoding: 'utf8', timeout: 60_000,
-      env: { PATH: process.env.PATH, TMPDIR: join(dir, 'tmp'), TEMP: join(dir, 'tmp'), TMP: join(dir, 'tmp'), GITHUB_STEP_SUMMARY: join(dir, 'resumen.md'), ...env },
-    });
-    const final = JSON.parse(readFileSync(join(dir, 'estado.json'), 'utf8')) as {
-      activa: string; llamadas: { args: string[]; env: Record<string, string>; cwd: string; config: string | null; configuracion: object | null }[];
-    };
-    const resumen = existsSync(join(dir, 'resumen.md')) ? readFileSync(join(dir, 'resumen.md'), 'utf8') : '';
-    for (const secreto of [SECRETO, 'token-secreto', 'clave-secreta']) expect(r.stdout + r.stderr + resumen).not.toContain(secreto);
-    return { ...final, codigo: r.status, salida: r.stdout, error: r.stderr, resumen, comandos: final.llamadas.map(l => l.args[0]) };
-  }
+  beforeEach(() => { escenario = crearEscenario(); dir = escenario.dir; });
+  afterEach(() => escenario.borrar());
+  const escribir = (ruta: string, texto: string) => escenario.escribir(ruta, texto);
+  const ejecutar = (script: string, env: Record<string, string>, estado: object = {}) => escenario.ejecutar(script, env, estado);
   const paraDesplegar = () => ({ ...CREDENCIALES, BASE_MIGRACION_URL: BASE, COMMIT: NUEVO, ARTEFACTO: join(dir, 'artefacto') });
 
   test('desplegar migra, publica y escribe en el resumen la versión que queda', () => {
@@ -397,7 +315,7 @@ globalThis.fetch = async url => {
       expect(Object.keys(env).filter(n => /BASE|URL|TOKEN|COMMIT|NODE_OPTIONS|GITHUB/.test(n))).toEqual(['CLOUDFLARE_API_TOKEN']);
       expect(env).toMatchObject({ CLOUDFLARE_ACCOUNT_ID: 'cuenta', CLOUDFLARE_API_TOKEN: 'token-secreto', WRANGLER_SEND_METRICS: 'false' });
       expect(existsSync(cwd)).toBe(false);
-      expect(cwd.startsWith(despliegue())).toBe(false);
+      expect(cwd.startsWith(join(dir, '.github/despliegue'))).toBe(false);
       if (config) expect(existsSync(config)).toBe(false);
     }
   });

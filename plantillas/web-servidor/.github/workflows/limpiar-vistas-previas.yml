@@ -1,0 +1,56 @@
+name: limpiar-vistas-previas
+
+# Al cerrar un PR, borra su vista previa y su rama de Neon. Cada día, las que queden de PR cerrados.
+# Va aparte de vista-previa.yml: allí, al cerrar el PR, publicaría un check saltado.
+on:
+  pull_request:
+    types: [closed]
+  schedule:
+    - cron: '23 4 * * *'
+
+permissions:
+  contents: read
+
+# El mismo grupo que vista-previa.yml para cada PR, y uno propio para la limpieza diaria.
+concurrency:
+  group: vista-previa-${{ github.event.pull_request.number || 'diaria' }}
+  cancel-in-progress: false
+
+jobs:
+  # Tiene los secretos: no ejecuta nada del proyecto.
+  limpiar:
+    if: github.event_name == 'schedule' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    environment: vista-previa
+    permissions:
+      contents: read
+      pull-requests: read
+    # De sobra para las 10 ramas que admite el proyecto. Si se corta, sigue al día siguiente.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/despliegue
+            migraciones
+          # El modo cono traería también los archivos de la raíz, y su package.json puede hacer que npm instale otras dependencias.
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          # Por defecto puede usar la caché de npm, según el package.json de la raíz. No se descarga, pero así no depende de eso.
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+        working-directory: .github/despliegue
+      - run: node limpiar.ts
+        working-directory: .github/despliegue
+        env:
+          WORKER: __NOMBRE__-pruebas
+          # Vacío en la limpieza diaria.
+          PR: ${{ github.event.pull_request.number }}
+          TOKEN_GITHUB: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          NEON_PROYECTO_PRUEBAS: ${{ vars.NEON_PROYECTO_PRUEBAS }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}

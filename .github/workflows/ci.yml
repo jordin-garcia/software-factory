@@ -95,7 +95,7 @@ jobs:
         working-directory: ${{ runner.temp }}/plantilla/.github/despliegue
         run: |
           npm ci --ignore-scripts
-          for script in desplegar revertir; do
+          for script in desplegar revertir vista-previa limpiar; do
             codigo=0
             salida=$(GITHUB_STEP_SUMMARY='' node "$script.ts") || codigo=$?
             echo "$salida"

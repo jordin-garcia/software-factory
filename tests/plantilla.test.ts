@@ -21,9 +21,9 @@ const ARCHIVOS_PROPIOS: Record<Plantilla, string[]> = {
   'web-estatica': ['.github/workflows/desplegar.yml'],
   'web-servidor': ['vite.servidor.config.ts', 'src/datos/conexion.ts', 'src/servidor/manejador.ts', 'src/servidor/worker.ts',
     'pruebas/base.ts', 'pruebas/servidor.ts',
-    ...['package.json', 'package-lock.json', 'squawk.toml', 'excepciones.json', 'revisar-migraciones.ts', 'desplegar.ts', 'revertir.ts',
-      ...['cloudflare', 'despliegue', 'errores', 'io', 'migraciones', 'rol', 'salud', 'sql'].map(l => `lib/${l}.ts`)].map(a => `.github/despliegue/${a}`),
-    '.github/workflows/desplegar.yml', '.github/workflows/revertir.yml'],
+    ...['package.json', 'package-lock.json', 'squawk.toml', 'excepciones.json', 'revisar-migraciones.ts', 'desplegar.ts', 'revertir.ts', 'vista-previa.ts', 'limpiar.ts',
+      ...['cloudflare', 'despliegue', 'errores', 'io', 'migraciones', 'neon', 'rol', 'salud', 'sql'].map(l => `lib/${l}.ts`)].map(a => `.github/despliegue/${a}`),
+    ...['desplegar', 'revertir', 'vista-previa', 'limpiar-vistas-previas'].map(f => `.github/workflows/${f}.yml`)],
 };
 const TRABAJOS_PROPIOS: Record<Plantilla, string[]> = { 'web-estatica': [], 'web-servidor': ['migraciones'] };
 const URL_DESPLIEGUE: Record<Plantilla, string> = {

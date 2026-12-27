@@ -18,6 +18,6 @@ await ejecutar(async () => {
       console.log(`Migraciones aplicadas: ${aplicadas.join(', ') || 'ninguna'}.`);
       return aplicadas;
     },
-    publicar: async commit => { wrangler(['deploy', '--message', commit], configuracion({ worker: v.WORKER, artefacto: v.ARTEFACTO, commit })); },
+    publicar: async commit => { wrangler(['deploy', '--message', commit], { configuracion: configuracion({ worker: v.WORKER, artefacto: v.ARTEFACTO, commit }) }); },
   }, v.COMMIT);
-}, 'Si ha fallado una migración, las anteriores ya están aplicadas en la base.');
+}, 'No se ha cambiado la versión publicada. Si ha fallado una migración, las anteriores ya están aplicadas en la base.');

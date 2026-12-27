@@ -13,6 +13,8 @@ Cada PR pasa estos checks obligatorios. Están en `.github/workflows/` y no se p
 | `migraciones` | Las migraciones cumplen las [reglas](arquitectura.md#migraciones) y ni Squawk ni las reglas propias encuentran operaciones peligrosas | — |
 | `vista-previa` | El PR se despliega con su propia base de pruebas, `/salud` responde y las pruebas de extremo a extremo pasan contra ese despliegue | — |
 
+La dirección de la vista previa sale en el PR. Es pública y solo tiene datos de prueba. Al cerrar el PR se borra con su base. En el PR de un fork, que no recibe las credenciales, `vista-previa` queda en rojo.
+
 Además, la factory añade dos checks propios: `factory/clasificador` (riesgo y tamaño del diff) y `factory/aprobacion` (la puerta de aprobación).
 
 ## Excepciones de `migraciones`

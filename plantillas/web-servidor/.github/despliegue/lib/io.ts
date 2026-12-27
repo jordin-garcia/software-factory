@@ -129,27 +129,33 @@ export async function conPg<T>(url: string, hacer: (c: Conexion) => Promise<T>, 
 
 const LIMITE_WRANGLER_MS = 2 * 60_000;
 
+/** `secretos` son los que recibe la vista previa. `valeSiFalla` mira la salida de error y dice si ese fallo se da por bueno. */
+interface OpcionesWrangler { configuracion?: object; secretos?: Record<string, string>; valeSiFalla?: (error: string) => boolean }
+
 /**
  * Ejecuta Wrangler y devuelve su salida. Si falla, solo dice el comando y el código: lo que escribe puede llevar datos de la cuenta.
  * Trabaja en una carpeta temporal, donde no hay un `wrangler.json` ni un `.env` del proyecto, y no recibe la credencial de la base.
  */
-export function wrangler(args: string[], configuracion?: object): string {
+export function wrangler(args: string[], { configuracion, secretos, valeSiFalla }: OpcionesWrangler = {}): string {
   const credenciales = requeridas('CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN');
   const programa = join(createRequire(import.meta.url).resolve('wrangler/package.json'), '../bin/wrangler.js');
   const temporal = mkdtempSync(join(tmpdir(), 'wrangler-'));
   try {
     const opciones: string[] = [];
-    if (configuracion) {
-      const ruta = join(temporal, 'wrangler.json');
-      writeFileSync(ruta, JSON.stringify(configuracion));
-      opciones.push('--config', ruta);
-    }
+    const pasar = (opcion: string, archivo: string, contenido?: object) => {
+      if (!contenido) return;
+      const ruta = join(temporal, archivo);
+      writeFileSync(ruta, JSON.stringify(contenido));
+      opciones.push(opcion, ruta);
+    };
+    pasar('--config', 'wrangler.json', configuracion);
+    pasar('--secrets-file', 'secretos.json', secretos);
     const r = spawnSync(process.execPath, [programa, ...args, ...opciones], {
       cwd: temporal, encoding: 'utf8', timeout: LIMITE_WRANGLER_MS, maxBuffer: 64 * 1024 * 1024,
       // `HOME`: allí deja sus registros. `CI`: no pregunta nada.
       env: { PATH: process.env.PATH, HOME: temporal, CI: 'true', WRANGLER_SEND_METRICS: 'false', ...credenciales },
     });
-    if (r.status !== 0 || r.error) {
+    if (r.error || (r.status !== 0 && !valeSiFalla?.(r.stderr))) {
       throw new ErrorDespliegue(`wrangler ${args[0]} ha fallado (${(r.error as NodeJS.ErrnoException | undefined)?.code ?? r.status ?? r.signal})`);
     }
     return r.stdout;
@@ -197,37 +203,85 @@ function leerCommit(cuerpo: string): string | null {
   }
 }
 
+/** Espera a que `/salud` conteste bien con ese commit. `origen` es la dirección sin la barra final. */
+export const comprobarSalud = (origen: string, commit: string) => esperarSalud({
+  url: `${origen}/salud`, commit, pedir: pedirSalud, dormir: async ms => { await esperar(ms); }, ahora: Date.now,
+});
+
 /** Los efectos sobre un Worker que comparten desplegar y revertir. */
 export function efectosWorker(worker: string, subdominio: string): Pick<EfectosDespliegue, 'versiones' | 'activa' | 'volverA' | 'salud'> {
   return {
     versiones: async () => leerVersiones(wrangler(['versions', 'list', '--name', worker, '--json'])),
     activa: async () => versionActiva(wrangler(['deployments', 'status', '--name', worker, '--json'])),
     volverA: async id => { wrangler(['rollback', id, '--name', worker, '--message', 'Volver a una versión anterior', '--yes']); },
-    salud: commit => esperarSalud({
-      url: `https://${worker}.${subdominio}.workers.dev/salud`, commit, pedir: pedirSalud, dormir: async ms => { await esperar(ms); }, ahora: Date.now,
-    }),
+    salud: commit => comprobarSalud(`https://${worker}.${subdominio}.workers.dev`, commit),
   };
 }
 
+/** Cómo se llaman la vista previa y la rama de Neon de un PR. */
+export function nombreDePr(numero: string): string {
+  if (!/^[1-9]\d{0,9}$/.test(numero)) throw new ErrorDespliegue('PR no es el número de un PR');
+  return `pr-${numero}`;
+}
+
+/** Lee algo de los PR del repositorio. `convertir` lanza si la respuesta no es lo que se espera. */
+async function leerPr<T>(que: string, repositorio: string, token: string, ruta: string, convertir: (v: any) => T): Promise<T> {
+  let estado: number | null = null;
+  try {
+    const r = await fetch(`https://api.github.com/repos/${repositorio}/pulls${ruta}`, {
+      headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json' }, redirect: 'error', signal: AbortSignal.timeout(30_000),
+    });
+    estado = r.status;
+    if (r.ok) return convertir(await r.json());
+  } catch {
+    // Lo que contestó no se enseña.
+  }
+  throw new ErrorDespliegue(`No se ha podido leer ${que} en GitHub (${estado === null ? 'no contesta' : `HTTP ${estado}`})`);
+}
+
+function entero(v: unknown): number {
+  if (!Number.isInteger(v)) throw new TypeError('No es un número de PR');
+  return v as number;
+}
+
+/** Los números de los PR abiertos. Puede faltar uno si otro se cierra entre dos páginas: antes de borrar nada, `estaAbierto`. */
+export async function prAbiertos(repositorio: string, token: string): Promise<number[]> {
+  const numeros: number[] = [];
+  for (let pagina = 1; ; pagina++) {
+    const lista = await leerPr('los PR abiertos', repositorio, token, `?state=open&per_page=100&page=${pagina}`, (v: any[]) => v.map(pr => entero(pr.number)));
+    if (lista.length === 0) return numeros;
+    numeros.push(...lista);
+  }
+}
+
+/** Si el PR está abierto ahora. */
+export async function estaAbierto(repositorio: string, token: string, numero: number): Promise<boolean> {
+  return leerPr(`el PR ${numero}`, repositorio, token, `/${numero}`, v => {
+    if (v.state !== 'open' && v.state !== 'closed') throw new TypeError('No es el estado de un PR');
+    return v.state === 'open';
+  });
+}
+
 /** Lo que se puede publicar de un error. De uno desconocido, solo su código: el mensaje puede llevar datos. */
-function mensajePublicable(error: unknown): string {
+export function mensajePublicable(error: unknown): string {
   if (error instanceof ErrorDespliegue || error instanceof ErrorMigracion || error instanceof ErrorBase) return error.message;
   return `Ha fallado algo inesperado (${codigoDe(error) ?? 'sin código'})`;
 }
 
 /**
  * Ejecuta la operación y escribe cómo ha ido, también en el resumen del flujo. Si va mal, el script termina con código 1.
- * `siLanza` se añade si la operación se para antes de cambiar la versión publicada.
+ * `siLanza` se añade al error si la operación se para. Sin `version`, no se habla de la versión publicada: es de las vistas previas.
  */
-export async function ejecutar(operacion: () => Promise<Resultado>, siLanza = ''): Promise<void> {
+export async function ejecutar(operacion: () => Promise<Omit<Resultado, 'version'> & Partial<Resultado>>, siLanza: string): Promise<void> {
   let bien = false;
   let texto: string;
   try {
     const r = await operacion();
     bien = r.bien;
-    texto = `${r.motivo}.\n\nVersión publicada: ${r.version ? `\`${r.version}\`` : 'no se ha podido saber'}.`;
+    texto = `${r.motivo}.`;
+    if (r.version !== undefined) texto += `\n\nVersión publicada: ${r.version ? `\`${r.version}\`` : 'no se ha podido saber'}.`;
   } catch (error) {
-    texto = `${mensajePublicable(error)}\n\nNo se ha cambiado la versión publicada.${siLanza && ` ${siLanza}`}`;
+    texto = `${mensajePublicable(error)}\n\n${siLanza}`;
   }
   console.log(texto);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${bien ? 'Ha ido bien' : 'Ha fallado'}: ${texto}\n`);

@@ -7,4 +7,4 @@ import { efectosWorker, ejecutar, requeridas } from './lib/io.ts';
 await ejecutar(async () => {
   const v = requeridas('WORKER', 'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_SUBDOMINIO', 'CLOUDFLARE_API_TOKEN');
   return revertir(efectosWorker(v.WORKER, v.CLOUDFLARE_SUBDOMINIO), process.env.VERSION ?? '');
-});
+}, 'No se ha cambiado la versión publicada.');

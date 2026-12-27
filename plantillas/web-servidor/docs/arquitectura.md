@@ -87,3 +87,4 @@ El check `migraciones` no se puede ejecutar en local. Lo que más se rechaza, y 
 - Los tests unitarios van junto al archivo que prueban: `x.ts` y `x.test.ts`.
 - Los de `src/servidor/` y `src/datos/` usan `crearBaseDePruebas`, de `pruebas/base.ts`: una base en memoria con las migraciones reales y los permisos de la aplicación. Se cierra al terminar.
 - Las pruebas de extremo a extremo van en `e2e/` y corren contra la compilación local (`npm run e2e`). Con la variable `URL_BASE` corren contra esa dirección, por ejemplo una vista previa, y no arrancan nada.
+- El check `vista-previa` las pasa también contra el PR publicado. Cada cambio del PR estrena una base que solo tiene lo que ponen las migraciones, pero dentro de una misma ejecución los datos se quedan: una prueba no puede contar con que la base esté vacía, porque otra, o su propio reintento, puede haber escrito antes.

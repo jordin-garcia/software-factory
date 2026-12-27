@@ -55,6 +55,19 @@ export function versionActiva(json: string): string | null {
   });
 }
 
+/** De `preview --json`: la dirección fija de la vista previa. La de `deployment` cambia en cada publicación. */
+export function urlVistaPrevia(json: string): string {
+  return leer('la vista previa', json, (r: { preview: { urls: unknown[] } }) => {
+    const url = texto(r.preview.urls[0]);
+    // Se escribe en las salidas del flujo: no puede llevar nada más que el nombre del servidor.
+    if (!/^https:\/\/([a-z0-9-]+\.)+workers\.dev$/.test(url)) throw new TypeError('No es una dirección de workers.dev');
+    return url;
+  });
+}
+
+/** Si `preview delete` falló porque no había nada que borrar. Se mira el código, que no cambia con el texto. */
+export const esVistaPreviaInexistente = (salida: string): boolean => salida.includes('[code: 10025]');
+
 /** La última versión de la factory antes de la activa, con otro commit: volver al mismo código no arregla nada. */
 export function versionAnterior(versiones: Version[], activa: string | null): Version | null {
   const i = versiones.findIndex(v => v.id === activa);

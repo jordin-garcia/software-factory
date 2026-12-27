@@ -1,0 +1,116 @@
+name: vista-previa
+
+# En cada PR: lo publica en Cloudflare con su propia base de Neon, comprueba /salud y pasa las pruebas de extremo a extremo contra él.
+# El trabajo vista-previa es un check obligatorio de la rama main, y la factory escucha este flujo: ninguno de los dos nombres se cambia.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions:
+  contents: read
+
+# El mismo grupo que limpiar-vistas-previas.yml: no se crea y se borra a la vez lo de un PR.
+concurrency:
+  group: vista-previa-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  # Ejecuta código del proyecto: no tiene secretos.
+  compilar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Comprobar que no hay enlaces simbólicos
+        run: test -z "$(find dist -type l)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist
+          if-no-files-found: error
+          include-hidden-files: true
+          overwrite: true
+
+  # Tiene los secretos: no ejecuta nada del PR. La compilación y las migraciones son datos.
+  desplegar:
+    needs: compilar
+    # El PR de un fork no recibe secretos.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    environment:
+      name: vista-previa
+      url: ${{ steps.desplegar.outputs.url }}
+    # De sobra para esperar a Neon, a la base, a Cloudflare y a /salud.
+    timeout-minutes: 30
+    outputs:
+      url: ${{ steps.desplegar.outputs.url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/despliegue
+            migraciones
+          # El modo cono traería también los archivos de la raíz, y su package.json puede hacer que npm instale otras dependencias.
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          # Por defecto puede usar la caché de npm, según el package.json de la raíz. No se descarga, pero así no depende de eso.
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: ${{ runner.temp }}/artefacto
+      - run: npm ci --ignore-scripts
+        working-directory: .github/despliegue
+      - run: node vista-previa.ts
+        id: desplegar
+        working-directory: .github/despliegue
+        env:
+          WORKER: __NOMBRE__-pruebas
+          PR: ${{ github.event.pull_request.number }}
+          COMMIT: ${{ github.sha }}
+          ARTEFACTO: ${{ runner.temp }}/artefacto
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          NEON_PROYECTO_PRUEBAS: ${{ vars.NEON_PROYECTO_PRUEBAS }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+
+  # Ejecuta código del PR: no tiene secretos, solo la dirección. Corre siempre, porque GitHub da por bueno un check obligatorio saltado.
+  vista-previa:
+    needs: [compilar, desplegar]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Comprobar que se ha compilado y desplegado
+        run: test "$COMPILAR" = success && test "$DESPLEGAR" = success
+        env:
+          COMPILAR: ${{ needs.compilar.result }}
+          DESPLEGAR: ${{ needs.desplegar.result }}
+      # Sin ella, Playwright probaría la compilación local y el check saldría en verde.
+      - name: Comprobar que hay una dirección
+        run: test -n "$URL_BASE"
+        env:
+          URL_BASE: ${{ needs.desplegar.outputs.url }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e
+        env:
+          URL_BASE: ${{ needs.desplegar.outputs.url }}
