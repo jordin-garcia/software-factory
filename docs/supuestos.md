@@ -994,3 +994,5 @@ Tarea 19: la rama del PR #24 de `proyecto-prueba` se borró al fusionarse. El [i
 Tarea 20: no quedan restos en GitHub. Los issues #26, #27, #28, #31, #32, #34 y #35 de `proyecto-prueba` están cerrados como hechos y las ramas de sus PR se borraron al fusionarse. No hubo forks ni cuentas de prueba. El detalle está en [pruebas-fase-2.md](pruebas-fase-2.md#restos).
 
 Fase 4, tarea 1: no quedan restos. La persona operadora confirmó el 2026-12-26 que borró el repositorio `supuestos-servidor`, el Worker `supuestos-pruebas`, el proyecto desechable de Neon y sus credenciales.
+
+Fase 4, tareas 9 y 10: quedan en `prueba-servidor` las ramas `prueba/migracion-y-ruta`, `prueba/drop-column`, `prueba/squawk-ignore` y `prueba/no-compila`, de PR cerrados. La persona operadora confirmó que se borren, pero la sesión del agente no puede borrar ramas: le toca a ella. El repositorio, sus Workers y sus bases se quedan.

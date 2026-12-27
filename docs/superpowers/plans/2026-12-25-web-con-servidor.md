@@ -534,10 +534,10 @@ test('nuevo-proyecto ofrece las plantillas conocidas, con web-estatica por defec
 **Files:**
 - Modify: `docs/pruebas-fase-4.md`
 
-- [ ] **Step 1:** Escribir como issue en `prueba-servidor` la especificación de la parte 2: tres tareas de 300 líneas como mucho, en el orden de la spec. La persona operadora la revisa, pone `factory:lista` y aprueba el plan y cada PR.
-- [ ] **Step 2:** Seguir las tareas hasta `factory:hecha`. Expected: la segunda migración queda clasificada de riesgo alto, espera su aprobación y se aplica sin perder lo contado.
-- [ ] **Step 3:** Anotar el total de visitas, lanzar `revertir`, comprobar que se conserva y volver a desplegar. Expected: el total no baja.
-- [ ] **Step 4:** Anotar tiempos, coste, intervenciones y órdenes denegadas. Marcar la fase 4 como hecha en el `README.md`. Commit `docs: fase 4 terminada`.
+- [x] **Step 1:** Escribir como issue en `prueba-servidor` la especificación de la parte 2: tres tareas de 300 líneas como mucho, en el orden de la spec. La persona operadora la revisa, pone `factory:lista` y aprueba el plan y cada PR.
+- [x] **Step 2:** Seguir las tareas hasta `factory:hecha`. Expected: la segunda migración queda clasificada de riesgo alto, espera su aprobación y se aplica sin perder lo contado.
+- [x] **Step 3:** Anotar el total de visitas, lanzar `revertir`, comprobar que se conserva y volver a desplegar. Expected: el total no baja.
+- [x] **Step 4:** Anotar tiempos, coste, intervenciones y órdenes denegadas. Marcar la fase 4 como hecha en el `README.md`. Commit `docs: fase 4 terminada`.
 
 **Fin de la fase 4.** Criterio: los pasos 2 y 3 de la tarea 10.
 
