@@ -518,9 +518,9 @@ test('nuevo-proyecto ofrece las plantillas conocidas, con web-estatica por defec
 - [x] **Step 1:** Con permiso de la persona operadora, crear `prueba-servidor` con `nuevo-proyecto`. Ella crea los recursos de la lista del primer issue y relanza `desplegar`. Expected: antes de eso `desplegar` falla con la lista de lo que falta; después, `/salud` responde 200 con el commit de `main`.
 - [x] **Step 2:** Abrir a mano un PR con una migración y una ruta de prueba. Expected: todos los checks salvo los de la factory en verde, y la vista previa responde con su base. Cerrarlo sin fusionar. Expected: desaparecen la vista previa y la rama de Neon.
 - [x] **Step 3:** Abrir PR que fallen: uno con `drop column`, uno con `-- squawk-ignore` y uno que no compila. Expected: `migraciones` en rojo en los dos primeros y `vista-previa` en rojo en el tercero. Cerrarlos.
-- [ ] **Step 4:** Con permiso, fusionar por la salida de emergencia un cambio que haga fallar `/salud` solo en producción. Expected: vuelve sola a la versión anterior y `desplegar` termina en rojo. Deshacerlo con otro PR.
-- [ ] **Step 5:** Lanzar `revertir` sin versión. Expected: `/salud` responde con el commit anterior. Volver a lanzar `desplegar`.
-- [ ] **Step 6:** Revisar los registros públicos de todas esas ejecuciones. Expected: ninguna credencial, dirección de base ni dato.
+- [x] **Step 4:** Con permiso, fusionar por la salida de emergencia un cambio que haga fallar `/salud` solo en producción. Expected: vuelve sola a la versión anterior y `desplegar` termina en rojo. Deshacerlo con otro PR.
+- [x] **Step 5:** Lanzar `revertir` sin versión. Expected: `/salud` responde con el commit anterior. Volver a lanzar `desplegar`.
+- [x] **Step 6:** Revisar los registros públicos de todas esas ejecuciones. Expected: ninguna credencial, dirección de base ni dato.
 - [ ] **Step 7:** Comprobar que `panel` y `proyecto-prueba` siguen con `ci` y `desplegar` en verde tras actualizar su despachador, con permiso.
 - [ ] **Step 8:** Commit `docs: pruebas de la fase 4, la plantilla con servidor`.
 

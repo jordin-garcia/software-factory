@@ -388,7 +388,7 @@ El identificador lo escribe la primera orden. Después, sigue en el paso 6.
 
 **Si la contraseña se ha filtrado,** no esperes: para las fusiones y haz ya los pasos 3 y 4. Reinicia después en Neon el cómputo de la rama principal de producción: cambiar la contraseña no cierra las sesiones abiertas, y el reinicio sí. Con el acceso cortado, la aplicación no funciona hasta el paso 5. Si se había vuelto atrás y `main` conserva el fallo, corrígelo ahora y espera a que termine su `desplegar`. Después, el 5, con la salida de arriba si lo rechaza, y el 6.
 
-**No reviertas a una versión anterior al cambio de `BASE_URL`** si puedes evitarlo. Cloudflare lo admite, pero no se sabe qué valor del secreto queda. Si es el viejo, `/salud` falla y `revertir` intenta volver a la versión que había. No lo lances sin versión entre los pasos 5 y 6: elegiría una versión con el secreto anterior.
+**No reviertas a una versión anterior al cambio de `BASE_URL`.** Cada versión conserva el secreto que tenía, así que volvería el viejo: `/salud` falla y `revertir` intenta volver a la versión que había. Para recuperar un código anterior, deshaz el cambio en `main` y despliega. No lo lances sin versión entre los pasos 5 y 6: elegiría una versión con el secreto anterior.
 
 ## Crear un proyecto
 
