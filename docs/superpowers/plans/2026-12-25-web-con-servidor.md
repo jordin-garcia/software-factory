@@ -476,7 +476,7 @@ export function entornosDe(plantilla: Plantilla): { nombre: string; ramas: strin
 export function cuerpoIssueInicial(plantilla: Plantilla, nombre: string): string;
 ```
 
-- [ ] **Step 1: Escribir los tests**
+- [x] **Step 1: Escribir los tests**
 
 ```ts
 test('los entornos solo aceptan las ramas de la spec', () => {
@@ -489,10 +489,10 @@ test('el issue de web-estatica no cambia', …)
 test('nuevo-proyecto ofrece las plantillas conocidas, con web-estatica por defecto', …)   // options iguales a PLANTILLAS
 ```
 
-- [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implementar. Con `web-servidor`, `crear-proyecto.ts` exige `CLOUDFLARE_ACCOUNT_ID` y `CLOUDFLARE_SUBDOMINIO` y las copia como variables, da `SUBDOMINIO` a la plantilla, crea los entornos con sus reglas de rama, no activa Pages y protege `main` con `checksObligatorios`. Los entornos se crean antes de subir el código. Relanzar con otra plantilla un proyecto ya registrado lanza un error.
-- [ ] **Step 4:** Documentar: crear, rotar y revocar cada credencial; el SQL exacto de `sentenciasRol` para producción; revertir; qué hacer si falla una migración; escribir una excepción por la salida de emergencia; y que un `revertir` en espera puede cancelarlo una fusión posterior, así que hay que comprobar que terminó.
-- [ ] **Step 5:** Run `npm test`, `npm run tipos`. Expected: PASS. Commit `feat: crear proyectos con servidor y base de datos`.
+- [x] **Step 2:** Run. Expected: FAIL.
+- [x] **Step 3:** Implementar. Con `web-servidor`, `crear-proyecto.ts` exige `CLOUDFLARE_ACCOUNT_ID` y `CLOUDFLARE_SUBDOMINIO` y las copia como variables, da `SUBDOMINIO` a la plantilla, crea los entornos con sus reglas de rama, no activa Pages y protege `main` con `checksObligatorios`. Los entornos se crean antes de subir el código. Relanzar con otra plantilla un proyecto ya registrado lanza un error.
+- [x] **Step 4:** Documentar: crear, rotar y revocar cada credencial; el SQL exacto de `sentenciasRol` para producción; revertir; qué hacer si falla una migración; escribir una excepción por la salida de emergencia; y que un `revertir` en espera puede cancelarlo una fusión posterior, así que hay que comprobar que terminó.
+- [x] **Step 5:** Run `npm test`, `npm run tipos`. Expected: PASS. Commit `feat: crear proyectos con servidor y base de datos`.
 
 **Notas de lo ya construido**
 
@@ -523,6 +523,11 @@ test('nuevo-proyecto ofrece las plantillas conocidas, con web-estatica por defec
 - [ ] **Step 6:** Revisar los registros públicos de todas esas ejecuciones. Expected: ninguna credencial, dirección de base ni dato.
 - [ ] **Step 7:** Comprobar que `panel` y `proyecto-prueba` siguen con `ci` y `desplegar` en verde tras actualizar su despachador, con permiso.
 - [ ] **Step 8:** Commit `docs: pruebas de la fase 4, la plantilla con servidor`.
+
+**Notas de lo ya construido**
+
+- Seguir «Preparar un proyecto con servidor» de `docs/operacion.md` al pie de la letra y corregir lo que no coincida con las consolas.
+- Comprobar además lo que dejan pendiente las secciones de la fase 4 de `docs/supuestos.md`.
 
 ### Tarea 10: El producto de prueba, construido por la factory
 

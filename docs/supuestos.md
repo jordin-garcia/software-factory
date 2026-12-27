@@ -948,6 +948,28 @@ Tarea 7 del [plan de la plantilla con servidor](superpowers/plans/2026-12-25-web
 - Si un PR se reabre en el instante entre la última comprobación y el borrado, pierde su vista previa. Se arregla relanzando `vista-previa`.
 - Si falla la creación de la rama y después también el borrado al cerrar, la vista previa se queda publicada sin base. Hay que relanzar esa limpieza a mano.
 
+## Crear proyectos con servidor (fase 4, 2026-12-27)
+
+Tarea 8 del [plan de la plantilla con servidor](superpowers/plans/2026-12-25-web-con-servidor.md). `crear-proyecto.ts` se probó entero contra un GitHub de mentira, con las dos plantillas. **Contra GitHub, Cloudflare y Neon no se ha probado:** lo hace la tarea 9.
+
+**Decisiones:**
+
+- **Todo lo que se puede rechazar se rechaza antes de tocar GitHub:** plantilla, nombre, descripción y variables. La excepción es relanzar un proyecto sin registrar con otra plantilla: hay que leer antes su `.factory/config.json`.
+- **Los entornos se crean antes de subir el código.** Si no, el primer flujo los crearía sin reglas de rama. En uno que ya existe solo se añade lo que falta; de lo que sobra se avisa.
+- **`FACTORY_ADMIN_TOKEN` no necesita más permisos.** Crear entornos pide Administration en escritura, que ya tiene. Leerlos pide Actions en lectura, que no tiene, pero según los datos de la documentación de GitHub no hace falta en un repositorio público.
+- **`squawk.toml` dice `18.0`.** Squawk 2.77.0 también acepta `99.0`: que lo acepte no demuestra que tenga reglas para la 18.
+- **`ci.yml` no se copia** al llevar arreglos a un proyecto: puede tener cambios suyos, y se compara a mano.
+
+**Para comprobar en la tarea 9:**
+
+- que GitHub deje crear entornos en un repositorio aún vacío, y leerlos con ese token;
+- los pasos de las consolas de Cloudflare y Neon, que la guía describe por su resultado, y que el editor de SQL de Neon admita el bloque `do`;
+- que la versión que crea un cambio de secreto no lleve el mensaje de la factory;
+- la salida de la guía si Wrangler rechaza el cambio de `BASE_URL` (`versions secret put` y `versions deploy`): solo se ha leído en su código;
+- que reiniciar el cómputo de Neon cierre las sesiones abiertas, que es lo que manda la guía si se filtra una contraseña.
+
+**Límite que se acepta:** la contraseña de `aplicacion` queda en el historial del editor de Neon y puede quedar en `pg_stat_statements`. Quien puede verla ahí ya podría cambiarla.
+
 ## Restos de los experimentos
 
 Estado tras la limpieza del 2026-11-26:
