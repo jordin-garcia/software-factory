@@ -441,7 +441,7 @@ En Neon, crea dos proyectos, `<nombre>` y `<nombre>-pruebas`. Deja en cada uno l
 ### 5. La base de producción
 
 1. En el proyecto `<nombre>` de Neon, copia la dirección de conexión de la rama principal con el usuario dueño de la base. Tiene que ser la **directa**: sin agrupador de conexiones («connection pooling») y sin `-pooler` en el nombre del servidor.
-2. Guárdala en el entorno `produccion`. `gh` pide el valor por consola:
+2. Guárdala en el entorno `produccion`. `gh` pide el valor por consola. **En Windows, guarda los secretos de esta guía desde la web:** Settings → Environments → el entorno → Add environment secret. En una ventana de `cmd`, los secretos pegados quedaron guardados sin valor y sin ningún aviso:
    ```
    gh secret set BASE_MIGRACION_URL -R $R --env produccion
    ```
@@ -480,7 +480,7 @@ npx wrangler@4.177.0 secret put BASE_URL --name <nombre>
 npx wrangler@4.177.0 logout
 ```
 
-`secret put` pide el valor por consola. Si pregunta si quieres crear un Worker nuevo, di que no: el nombre está mal. También se puede hacer en Cloudflare, en la configuración del Worker, como secreto y no como variable de texto. El Worker de pruebas no lleva este secreto: cada vista previa recibe el suyo.
+`secret put` pide el valor por consola. Si pregunta si quieres crear un Worker nuevo, di que no: el nombre está mal. También se puede hacer en Cloudflare, en la configuración del Worker, como secreto y no como variable de texto. En Windows, hazlo así: al pegarlo en `cmd` puede quedar vacío. El Worker de pruebas no lleva este secreto: cada vista previa recibe el suyo.
 
 ### 7. Los tokens de Cloudflare
 
@@ -541,12 +541,12 @@ Lee el resumen de la ejecución: dice qué ha pasado y qué versión queda publi
 
 | Dice | Qué hacer |
 |---|---|
-| Faltan variables o secretos | Guarda los que nombra, en [su entorno](#9-comprobar-y-desplegar). `CLOUDFLARE_ACCOUNT_ID` y `CLOUDFLARE_SUBDOMINIO` son variables del repositorio: `gh variable set <variable> -R $R --body <valor>` |
+| Faltan variables o secretos | Si `gh secret list -R $R --env <entorno>` los muestra, están guardados sin valor: guárdalos otra vez desde la web. Si no, guarda los que nombra, en [su entorno](#9-comprobar-y-desplegar). `CLOUDFLARE_ACCOUNT_ID` y `CLOUDFLARE_SUBDOMINIO` son variables del repositorio: `gh variable set <variable> -R $R --body <valor>` |
 | Falta el usuario `aplicacion`, le faltan permisos o tiene permiso sobre el registro | Repite el [paso 5](#5-la-base-de-producción). Si lo creaste en la consola de Neon, bórralo allí antes |
 | No se ha podido conectar con la base | Revisa `BASE_MIGRACION_URL`. Con un código que empieza por `28`, el usuario o la contraseña están mal |
 | Una migración falló con un código | [Una migración que falla](#una-migración-que-falla) |
 | `wrangler … ha fallado` | El registro solo dice la orden y el código, porque el resto puede llevar datos. Para saber la causa, repítela a mano con tu sesión, por ejemplo `npx wrangler@4.177.0 versions list --name <nombre>`. Lo más común es un token caducado o limitado a otro Worker |
-| La versión nueva no está sana y contesta 503 | La aplicación no llega a la base: revisa el secreto `BASE_URL` del Worker |
+| La versión nueva no está sana y contesta 503 | La aplicación no llega a la base: revisa el secreto `BASE_URL` del Worker. Puede existir y estar vacío |
 
 No se vuelve sola a la versión anterior si esa versión no la publicó la factory. Pasa en el primer despliegue y después de cambiar un secreto del Worker.
 
