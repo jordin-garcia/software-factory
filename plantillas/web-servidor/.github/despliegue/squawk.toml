@@ -1,5 +1,5 @@
 assume_in_transaction = true
-pg_version = "17.0"
+pg_version = "18.0"
 # Los límites de tiempo los pone el script que aplica.
 # Las reglas require-concurrent-* piden «concurrently», que no puede ir en una transacción: lo rechaza la regla propia fuera-de-transaccion.
 excluded_rules = [

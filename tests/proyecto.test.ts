@@ -1,22 +1,29 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { parse } from 'yaml';
 import {
   ID_APP_GITHUB_ACTIONS,
+  PLANTILLAS,
   type Proyecto,
   actualizarShaDespachador,
   agregarAlRegistro,
   checksObligatorios,
+  compararRamas,
   cuerpoIssueInicial,
+  entornosDe,
   plantillaFactoryYml,
   proteccionRama,
+  reglasDeEntorno,
   rutaFactoryYmlPlantilla,
+  validarCuentaCloudflare,
   validarDescripcion,
   validarNombreProyecto,
   validarPlantilla,
   validarSha,
+  validarSubdominio,
 } from '../scripts/lib/proyecto.js';
 import { plantillaDeConfig } from '../scripts/lib/config.js';
+import { sentenciasRol } from '../plantillas/web-servidor/.github/despliegue/lib/rol.ts';
 
 const SHA_A = 'a'.repeat(40);
 const SHA_B = 'b'.repeat(40);
@@ -184,11 +191,111 @@ describe('validarSha', () => {
   test.each(['main', 'A'.repeat(40), 'a'.repeat(39), ''])('rechaza %j', s => expect(() => validarSha(s)).toThrow());
 });
 
-describe('cuerpoIssueInicial', () => {
-  test('tiene los tres apartados de la plantilla de especificación', () => {
-    const cuerpo = cuerpoIssueInicial();
-    for (const t of ['### Qué debe hacer', '### Criterios de aceptación', '### Qué no debe tocar']) expect(cuerpo).toContain(t);
+describe('entornosDe', () => {
+  test('los entornos solo aceptan las ramas de la spec', () => {
+    expect(entornosDe('web-estatica')).toEqual([]);
+    expect(entornosDe('web-servidor')).toEqual([
+      { nombre: 'produccion', ramas: ['main'] }, { nombre: 'vista-previa', ramas: ['main', 'refs/pull/*/merge'] }]);
   });
 
-  test('dice cómo pasarla a la factory', () => expect(cuerpoIssueInicial()).toContain('factory:lista'));
+  test.each(PLANTILLAS)('son los que usan los flujos de %s', plantilla => {
+    const dir = `plantillas/${plantilla}/.github/workflows`;
+    const usados = readdirSync(dir).flatMap(f => Object.values(parse(readFileSync(`${dir}/${f}`, 'utf8')).jobs as Record<string, any>))
+      // El de Pages lo crea GitHub.
+      .flatMap(j => (j.environment ? [j.environment.name ?? j.environment] : [])).filter(e => e !== 'github-pages');
+    expect([...new Set(usados)].sort()).toEqual(entornosDe(plantilla).map(e => e.nombre));
+  });
+});
+
+describe('compararRamas', () => {
+  test('dice las que faltan y las que sobran', () =>
+    expect(compararRamas(['main', 'refs/pull/*/merge'], [{ name: 'main', type: 'branch' }, { name: 'otra' }])).toEqual({ faltan: ['refs/pull/*/merge'], sobran: ['"otra"'] }));
+  test('una etiqueta que se llame igual no vale', () =>
+    expect(compararRamas(['main'], [{ name: 'main', type: 'tag' }])).toEqual({ faltan: ['main'], sobran: ['"main" (etiqueta)'] }));
+});
+
+describe('reglasDeEntorno', () => {
+  const PROPIAS = { protected_branches: false, custom_branch_policies: true };
+  test('uno nuevo solo lleva la política de ramas', () => expect(reglasDeEntorno(null)).toEqual({ deployment_branch_policy: PROPIAS }));
+  test('uno que ya las tiene no se cambia', () => expect(reglasDeEntorno({ deployment_branch_policy: PROPIAS })).toBeNull());
+  test('uno sin ellas conserva la espera y quién lo aprueba', () =>
+    expect(reglasDeEntorno({
+      deployment_branch_policy: null,
+      protection_rules: [{ type: 'wait_timer', wait_timer: 5 }, { type: 'required_reviewers', prevent_self_review: true, reviewers: [{ type: 'User', reviewer: { id: 7 } }] }],
+    })).toEqual({ wait_timer: 5, prevent_self_review: true, reviewers: [{ type: 'User', id: 7 }], deployment_branch_policy: PROPIAS }));
+});
+
+describe('los datos de Cloudflare', () => {
+  test('valen una cuenta de 32 hexadecimales y un subdominio', () => {
+    expect(() => validarCuentaCloudflare('0123456789abcdef'.repeat(2))).not.toThrow();
+    for (const s of ['ana', 'a', 'ana-2', 'a'.repeat(63)]) expect(() => validarSubdominio(s)).not.toThrow();
+  });
+  test.each(['', 'a'.repeat(31), 'a'.repeat(33), 'A'.repeat(32), 'g'.repeat(32), `${'a'.repeat(32)}\n`])('la cuenta %j no vale', c =>
+    expect(() => validarCuentaCloudflare(c)).toThrow(/CLOUDFLARE_ACCOUNT_ID/));
+  test.each(['', 'ana.workers.dev', 'Ana', '-ana', 'ana-', 'a'.repeat(64), 'ana/..', 'ana\n', '"'])('el subdominio %j no vale', s =>
+    expect(() => validarSubdominio(s)).toThrow(/CLOUDFLARE_SUBDOMINIO/));
+});
+
+describe('el flujo nuevo-proyecto', () => {
+  const flujo = parse(readFileSync('.github/workflows/nuevo-proyecto.yml', 'utf8'));
+  const paso = flujo.jobs.crear.steps.find((s: { run?: string }) => s.run?.includes('crear-proyecto.ts'));
+
+  test('ofrece las plantillas conocidas, con web-estatica por defecto', () =>
+    expect(flujo.on.workflow_dispatch.inputs.plantilla).toMatchObject({ type: 'choice', options: [...PLANTILLAS], default: 'web-estatica' }));
+  test('pasa la plantilla y los datos de Cloudflare al script', () => {
+    expect(paso.env).toMatchObject({
+      PLANTILLA: '${{ inputs.plantilla }}', CLOUDFLARE_ACCOUNT_ID: '${{ vars.CLOUDFLARE_ACCOUNT_ID }}', CLOUDFLARE_SUBDOMINIO: '${{ vars.CLOUDFLARE_SUBDOMINIO }}',
+    });
+    expect(paso.run).toContain('--plantilla "$PLANTILLA"');
+    expect(paso.run).not.toContain('${{');
+  });
+});
+
+describe('cuerpoIssueInicial', () => {
+  const ESPECIFICACION = cuerpoIssueInicial('web-estatica', 'panel');
+
+  // El texto entero de web-estatica lo fija crear-proyecto.test.ts.
+  test('tiene los tres apartados de la plantilla de especificación y dice cómo pasarla a la factory', () => {
+    for (const t of ['### Qué debe hacer', '### Criterios de aceptación', '### Qué no debe tocar', 'factory:lista']) expect(ESPECIFICACION).toContain(t);
+  });
+
+  describe('de web-servidor', () => {
+    const cuerpo = cuerpoIssueInicial('web-servidor', 'panel');
+    const lista = cuerpo.slice(0, -ESPECIFICACION.length);
+
+    test('la lista va antes de la especificación, que es la misma', () => {
+      expect(cuerpo.endsWith(ESPECIFICACION)).toBe(true);
+      expect(lista).toMatch(/\n---\n\n$/);
+    });
+
+    test('nombra los dos Workers, los dos proyectos de Neon y los dos entornos', () => {
+      for (const t of ['Worker `panel`', 'Worker `panel-pruebas`', 'proyecto `panel`', 'proyecto `panel-pruebas`', 'entorno `produccion`', 'entorno `vista-previa`']) expect(lista).toContain(t);
+    });
+
+    test('nombra lo que crea la persona, que es lo que los flujos no reciben ya', () => {
+      const dir = 'plantillas/web-servidor/.github/workflows';
+      const textos = ['desplegar', 'revertir', 'vista-previa', 'limpiar-vistas-previas'].map(f => readFileSync(`${dir}/${f}.yml`, 'utf8')).join('\n');
+      const usados = [...textos.matchAll(/\b(?:secrets|vars)\.([A-Z_]+)/g)].map(m => m[1]).filter(n => !['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_SUBDOMINIO'].includes(n));
+      expect([...new Set(usados)].sort()).toEqual(['BASE_MIGRACION_URL', 'CLOUDFLARE_API_TOKEN', 'NEON_API_KEY', 'NEON_PROYECTO_PRUEBAS']);
+      for (const n of [...usados, 'BASE_URL']) expect(lista).toContain(`\`${n}\``);
+    });
+
+    test('avisa de que es público y de borrar la lista antes de poner la etiqueta', () => {
+      expect(lista).toMatch(/público.*nunca/i);
+      expect(lista).toMatch(/borra.*antes de.*factory:lista/i);
+    });
+
+    test('lleva a una sección que existe en la guía de la factory', () => {
+      const seccion = /«([^»]+)» de `docs\/operacion\.md`/.exec(lista)?.[1];
+      expect(readFileSync('docs/operacion.md', 'utf8')).toContain(`\n## ${seccion}\n`);
+    });
+  });
+});
+
+describe('docs/operacion.md', () => {
+  test('el SQL del usuario aplicacion es el de sentenciasRol', () => {
+    const clave = '0'.repeat(64);
+    const bloques = [...readFileSync('docs/operacion.md', 'utf8').matchAll(/^```sql\n([^]*?)^```$/gm)].map(m => m[1]);
+    expect(bloques).toContain(sentenciasRol(clave).replace(clave, 'CLAVE'));
+  });
 });

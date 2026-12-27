@@ -36,6 +36,17 @@ export function validarNombreProyecto(nombre: string, registro: Proyecto[], plan
   if (registro.some(p => p.nombre === nombre)) throw new Error(`El proyecto ${nombre} ya existe en el registro`);
 }
 
+export function validarCuentaCloudflare(cuenta: string): void {
+  if (!/^[0-9a-f]{32}$/.test(cuenta)) throw new Error('CLOUDFLARE_ACCOUNT_ID debe tener 32 caracteres hexadecimales en minúsculas');
+}
+
+/** Se sustituye tal cual en los archivos de la plantilla. */
+export function validarSubdominio(subdominio: string): void {
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(subdominio)) {
+    throw new Error('CLOUDFLARE_SUBDOMINIO es solo la parte de la cuenta, sin «.workers.dev»: minúsculas, dígitos y guiones, hasta 63 caracteres');
+  }
+}
+
 /** La descripción se sustituye tal cual en package.json, AGENTS.md y README.md: no puede romper esos formatos. */
 export function validarDescripcion(descripcion: string): void {
   if (!descripcion.trim()) throw new Error('La descripción no puede estar vacía');
@@ -47,6 +58,46 @@ export function validarDescripcion(descripcion: string): void {
 
 export function validarSha(sha: string): void {
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`El SHA debe tener 40 caracteres hexadecimales en minúsculas: ${sha}`);
+}
+
+// Un PR se ejecuta en `refs/pull/<número>/merge`. `main` está en vista-previa por la limpieza diaria.
+const ENTORNOS: Record<Plantilla, { nombre: string; ramas: string[] }[]> = {
+  'web-estatica': [],
+  'web-servidor': [{ nombre: 'produccion', ramas: ['main'] }, { nombre: 'vista-previa', ramas: ['main', 'refs/pull/*/merge'] }],
+};
+
+/** Los entornos de GitHub de esa plantilla y las ramas que pueden usarlos. */
+export const entornosDe = (plantilla: Plantilla): { nombre: string; ramas: string[] }[] => ENTORNOS[plantilla];
+
+/** Las ramas que faltan en un entorno, y las reglas que nadie espera, listas para escribirlas en el registro. */
+export function compararRamas(esperadas: string[], reglas: { name?: string; type?: string }[]): { faltan: string[]; sobran: string[] } {
+  const esRama = (r: { type?: string }) => r.type !== 'tag';
+  return {
+    faltan: esperadas.filter(e => !reglas.some(r => esRama(r) && r.name === e)),
+    sobran: reglas.filter(r => !esRama(r) || !esperadas.includes(r.name ?? '')).map(r => `${JSON.stringify(r.name)}${esRama(r) ? '' : ' (etiqueta)'}`),
+  };
+}
+
+/** Lo que interesa de un entorno, como lo da la API. */
+interface Entorno {
+  deployment_branch_policy?: { custom_branch_policies: boolean } | null;
+  protection_rules?: { type: string; wait_timer?: number; prevent_self_review?: boolean; reviewers?: { type?: 'User' | 'Team'; reviewer?: { id: number } }[] }[];
+}
+
+/**
+ * Lo que hay que escribir en un entorno para que solo lo usen las ramas que diga su lista, o null si ya es así. Repite la espera y quién lo
+ * aprueba: la documentación de GitHub no dice si se pierden al no mandarlas.
+ */
+export function reglasDeEntorno(actual: Entorno | null) {
+  if (actual?.deployment_branch_policy?.custom_branch_policies) return null;
+  const reglas = actual?.protection_rules ?? [];
+  const espera = reglas.find(r => r.type === 'wait_timer');
+  const personas = reglas.find(r => r.type === 'required_reviewers');
+  return {
+    ...(espera && { wait_timer: espera.wait_timer }),
+    ...(personas && { prevent_self_review: personas.prevent_self_review, reviewers: personas.reviewers?.map(r => ({ type: r.type, id: r.reviewer?.id })) }),
+    deployment_branch_policy: { protected_branches: false, custom_branch_policies: true },
+  };
 }
 
 export function agregarAlRegistro(registro: Proyecto[], p: Proyecto): Proyecto[] {
@@ -111,21 +162,45 @@ export function plantillaFactoryYml(plantilla: string, main: string, sha: string
   return r;
 }
 
-/** Primer issue de un proyecto: la plantilla de especificación vacía. */
-export function cuerpoIssueInicial(): string {
-  return [
-    'Escribe aquí la primera especificación del proyecto. Cuando esté completa, ponle la etiqueta `factory:lista`.',
-    '',
-    '### Qué debe hacer',
-    '',
-    '_El comportamiento que quieres, desde el punto de vista de quien usa la aplicación._',
-    '',
-    '### Criterios de aceptación',
-    '',
-    '_Una lista de comprobaciones concretas._',
-    '',
-    '### Qué no debe tocar',
-    '',
-    '_Partes del proyecto que deben quedar como están._',
-  ].join('\n');
+/** Lo que tiene que crear la persona en un proyecto con servidor. Los nombres son los que leen sus flujos. */
+const preparativos = (nombre: string): string => `## Antes de empezar: lo que tienes que crear
+
+Los pasos exactos están en «Preparar un proyecto con servidor» de \`docs/operacion.md\`, en el repositorio de la factory. Hasta que termines, \`desplegar\` y \`vista-previa\` fallan y dicen qué falta.
+
+**Este issue es público: nunca pegues aquí un valor**, ni en un comentario. Solo marca lo que ya está.
+
+- [ ] El Worker \`${nombre}\`, vacío
+- [ ] El Worker \`${nombre}-pruebas\`, vacío
+- [ ] En Neon, el proyecto \`${nombre}\`, con el usuario \`aplicacion\` creado con SQL
+- [ ] En Neon, el proyecto \`${nombre}-pruebas\`, con una sola base
+- [ ] En el Worker \`${nombre}\`, el secreto \`BASE_URL\`
+- [ ] En el entorno \`produccion\` de este repositorio, los secretos \`CLOUDFLARE_API_TOKEN\` y \`BASE_MIGRACION_URL\`
+- [ ] En el entorno \`vista-previa\`, los secretos \`CLOUDFLARE_API_TOKEN\` (otro distinto) y \`NEON_API_KEY\`, y la variable \`NEON_PROYECTO_PRUEBAS\`
+- [ ] \`desplegar\` relanzado y en verde
+
+**Borra esta lista, hasta la línea horizontal, antes de poner \`factory:lista\`:** el planificador lee el issue entero.
+
+---
+
+`;
+
+const ESPECIFICACION_VACIA = [
+  'Escribe aquí la primera especificación del proyecto. Cuando esté completa, ponle la etiqueta `factory:lista`.',
+  '',
+  '### Qué debe hacer',
+  '',
+  '_El comportamiento que quieres, desde el punto de vista de quien usa la aplicación._',
+  '',
+  '### Criterios de aceptación',
+  '',
+  '_Una lista de comprobaciones concretas._',
+  '',
+  '### Qué no debe tocar',
+  '',
+  '_Partes del proyecto que deben quedar como están._',
+].join('\n');
+
+/** Primer issue de un proyecto: la especificación vacía y, si tiene servidor, antes lo que hay que crear. */
+export function cuerpoIssueInicial(plantilla: Plantilla, nombre: string): string {
+  return plantilla === 'web-servidor' ? preparativos(nombre) + ESPECIFICACION_VACIA : ESPECIFICACION_VACIA;
 }

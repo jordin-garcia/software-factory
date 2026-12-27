@@ -349,13 +349,304 @@ Cómo se crea cada credencial y su calendario: [identidades.md](identidades.md).
 - **`FACTORY_ADMIN_TOKEN` y `FACTORY_TABLERO_TOKEN` solo viven en la factory.** Crea el nuevo, reemplaza el secreto y revoca el viejo.
 - Mientras un secreto de un proyecto es inválido, sus trabajos fallan. Para `CLAUDE_CODE_OAUTH_TOKEN`, apaga la factory del proyecto antes de rotar y enciéndela después. Para `FACTORY_APP_PRIVATE_KEY` no basta: la puerta, el verificador y la reconciliación la usan aunque la factory esté apagada. Por eso se rota sin borrar la vieja hasta el final.
 
+### En los proyectos con servidor
+
+Estas credenciales solo viven en el entorno de su proyecto o en su Worker. Primero se crea la nueva, luego se sustituye, se comprueba y **al final** se revoca la vieja. Dónde se crea cada una: [Preparar un proyecto con servidor](#preparar-un-proyecto-con-servidor).
+
+| Credencial | Cómo se rota | Cómo se comprueba |
+|---|---|---|
+| `CLOUDFLARE_API_TOKEN` de `produccion` | Token nuevo limitado a `<nombre>`; `gh secret set … --env produccion` | Lanza `desplegar` |
+| `CLOUDFLARE_API_TOKEN` de `vista-previa` | Token nuevo limitado a `<nombre>-pruebas`; `gh secret set … --env vista-previa` | Relanza `vista-previa` en un PR abierto |
+| `NEON_API_KEY` | Clave nueva limitada a `<nombre>-pruebas`; `gh secret set … --env vista-previa` | Relanza `vista-previa` en un PR abierto |
+| `BASE_MIGRACION_URL` | Cambia en Neon la contraseña del dueño de la base de producción. La vieja ya no sirve para entrar, pero la aplicación no la usa. Si se ha filtrado, cierra además las sesiones abiertas, como se explica abajo. Guarda la dirección nueva, también la directa | Lanza `desplegar` |
+| `BASE_URL` | Ver abajo | Lanza `desplegar` |
+
+Se lanza con `gh workflow run desplegar.yml -R $R`. Para revocar sin sustituir, borra el token en Cloudflare o la clave en Neon: los flujos fallan, pero la aplicación publicada sigue funcionando.
+
+**`BASE_URL`** corta el servicio entre los pasos 4 y 5. Sigue el orden: después del paso 4, `desplegar` no puede ir bien hasta que termine el 5. Antes de empezar, entra en Cloudflare con `npx wrangler@4.177.0 login`; al terminar, `npx wrangler@4.177.0 logout`.
+
+**Los pasos 2 y 6 publican `main`.** Si se ha vuelto atrás, con `revertir` o solo al fallar un `desplegar`, y `main` conserva el fallo, volvería a producción aunque `desplegar` salga en verde: `/salud` no ve todos los fallos. Corrige antes `main`, por la [salida de emergencia](#salida-de-emergencia). Si la contraseña se ha filtrado, corta antes el acceso, como se dice más abajo.
+
+1. [Para las fusiones](#parar-las-fusiones) hasta el final.
+2. Lanza `desplegar` y sigue solo si termina en verde. Así la última versión es la publicada: si no, Cloudflare rechaza el paso 5. Si sale en rojo, arregla antes la causa.
+3. Genera otra contraseña y prepara la dirección, como en los pasos [5](#5-la-base-de-producción) y [6](#6-la-conexión-de-la-aplicación) de la preparación.
+4. Ejecuta otra vez el SQL de la preparación con la contraseña nueva. La vieja ya no sirve para entrar.
+5. Cambia el secreto enseguida:
+   ```
+   npx wrangler@4.177.0 secret put BASE_URL --name <nombre>
+   ```
+6. Lanza `desplegar`. Cambiar el secreto crea una versión que no publicó la factory: si este despliegue falla, no hay vuelta atrás automática. Con él en verde, reanuda las fusiones.
+
+**Si el paso 5 responde `Secret edit failed`,** la última versión no es la publicada. No lances `desplegar`: fallaría, porque la contraseña vieja ya no vale. Crea una versión con el secreto nuevo y publícala, con estas órdenes o en Cloudflare. De las dos formas lleva el código de la **última versión subida**, no el que está publicado: si se volvió atrás por un fallo de ese código, corrige antes `main`. Su `desplegar` saldrá en rojo, pero deja subida la versión corregida: espera a que termine antes de seguir.
+
+```
+npx wrangler@4.177.0 versions secret put BASE_URL --name <nombre>
+npx wrangler@4.177.0 versions deploy <identificador>@100% --name <nombre>
+```
+
+El identificador lo escribe la primera orden. Después, sigue en el paso 6.
+
+**Si la contraseña se ha filtrado,** no esperes: para las fusiones y haz ya los pasos 3 y 4. Reinicia después en Neon el cómputo de la rama principal de producción: cambiar la contraseña no cierra las sesiones abiertas, y el reinicio sí. Con el acceso cortado, la aplicación no funciona hasta el paso 5. Si se había vuelto atrás y `main` conserva el fallo, corrígelo ahora y espera a que termine su `desplegar`. Después, el 5, con la salida de arriba si lo rechaza, y el 6.
+
+**No reviertas a una versión anterior al cambio de `BASE_URL`** si puedes evitarlo. Cloudflare lo admite, pero no se sabe qué valor del secreto queda. Si es el viejo, `/salud` falla y `revertir` intenta volver a la versión que había. No lo lances sin versión entre los pasos 5 y 6: elegiría una versión con el secreto anterior.
+
 ## Crear un proyecto
 
 ```
-gh workflow run nuevo-proyecto.yml -R jordin-garcia/software-factory -f nombre=<nombre> -f descripcion="<una frase>"
+gh workflow run nuevo-proyecto.yml -R jordin-garcia/software-factory -f nombre=<nombre> -f descripcion="<una frase>" -f plantilla=web-estatica
 ```
 
-Crea el repositorio público desde la plantilla, con `main` protegida, sus secretos y variables, las etiquetas, el primer issue y el registro en `proyectos.json`. La descripción no admite comillas dobles, barras invertidas, `<`, `>`, llaves, acentos graves ni saltos de línea, ni más de 200 caracteres.
+| Plantilla | Para qué | Nombre |
+|---|---|---|
+| `web-estatica` (por defecto) | Un sitio sin servidor, publicado en GitHub Pages. Queda listo al terminar el flujo | Hasta 60 caracteres |
+| `web-servidor` | Una aplicación con servidor (Cloudflare Workers) y base de datos (Neon). Después hay que [prepararla](#preparar-un-proyecto-con-servidor) | Hasta 40 caracteres |
+
+Crea el repositorio público desde la plantilla, con `main` protegida, sus secretos y variables, las etiquetas, el primer issue y el registro en `proyectos.json`. El nombre lleva minúsculas, dígitos y guiones. La descripción no admite comillas dobles, barras invertidas, `<`, `>`, llaves, acentos graves ni saltos de línea, ni más de 200 caracteres.
+
+Si falla a medias, relánzalo con los mismos datos: continúa donde estaba. Con otra plantilla se niega.
+
+## Preparar un proyecto con servidor
+
+De las cuentas vacías a `desplegar` en verde. Sigue el orden. Ningún secreto se escribe en un issue, en un commit ni en un comando. Qué puede hacer cada credencial está en [identidades.md](identidades.md#proyectos-con-servidor).
+
+En los ejemplos el proyecto se llama `<nombre>`, y `R` es `jordin-garcia/<nombre>`. Hacen falta Node 22 y `gh`. De las consolas de Cloudflare y Neon se dice qué hay que conseguir, no qué botón pulsar: cambian.
+
+### 1. Las cuentas y la factory (una sola vez)
+
+1. Crea una cuenta de Cloudflare y otra de Neon. Basta con sus planes gratuitos.
+2. En Cloudflare, elige el subdominio `workers.dev` de la cuenta. No lo cambies después: está en la dirección de cada proyecto.
+3. Guarda en la factory el identificador de la cuenta de Cloudflare (32 caracteres hexadecimales) y el subdominio, sin `.workers.dev`. No son secretos:
+   ```
+   gh variable set CLOUDFLARE_ACCOUNT_ID -R jordin-garcia/software-factory --body <identificador>
+   gh variable set CLOUDFLARE_SUBDOMINIO -R jordin-garcia/software-factory --body <subdominio>
+   ```
+
+### 2. El repositorio
+
+[Crea el proyecto](#crear-un-proyecto) con `-f plantilla=web-servidor`. El flujo crea los entornos `produccion` y `vista-previa`, con sus reglas de rama y sin credenciales. La primera ejecución de `desplegar` termina en rojo y dice cuáles faltan: es lo esperado.
+
+### 3. Los dos Workers
+
+En Cloudflare, crea dos Workers vacíos, con el ejemplo más sencillo que ofrezca y sin conectarlos a un repositorio:
+
+- `<nombre>`, el de producción;
+- `<nombre>-pruebas`, el de las vistas previas.
+
+Los nombres tienen que ser exactos. Los flujos no pueden crearlos: su token solo sirve para un Worker que ya existe.
+
+### 4. Los dos proyectos de Neon
+
+En Neon, crea dos proyectos, `<nombre>` y `<nombre>-pruebas`. Deja en cada uno la base que trae y no añadas otra: el de pruebas debe tener una sola. No crees en la consola el usuario `aplicacion`.
+
+### 5. La base de producción
+
+1. En el proyecto `<nombre>` de Neon, copia la dirección de conexión de la rama principal con el usuario dueño de la base. Tiene que ser la **directa**: sin agrupador de conexiones («connection pooling») y sin `-pooler` en el nombre del servidor.
+2. Guárdala en el entorno `produccion`. `gh` pide el valor por consola:
+   ```
+   gh secret set BASE_MIGRACION_URL -R $R --env produccion
+   ```
+3. Genera la contraseña del usuario `aplicacion`: 64 caracteres hexadecimales. En el historial queda la orden, no el valor. Guárdala en tu gestor de contraseñas:
+   ```
+   node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+   ```
+4. Abre el editor de SQL de Neon en el proyecto `<nombre>`, en la misma rama y la misma base. Comprueba con quién trabaja:
+   ```
+   select current_user, current_database();
+   ```
+   Tienen que ser el usuario y la base de la dirección del punto 1 (`postgresql://usuario:contraseña@servidor/base`). Con otro usuario, la aplicación no tendría permiso sobre las tablas.
+5. Ejecuta este SQL con la contraseña en lugar de `CLAVE`. Se puede repetir:
+
+```sql
+do $$ begin
+  if not exists (select from pg_roles where rolname = 'aplicacion') then create role aplicacion login; end if;
+end $$;
+alter role aplicacion password 'CLAVE';
+grant usage on schema public to aplicacion;
+alter default privileges in schema public grant select, insert, update, delete on tables to aplicacion;
+alter default privileges in schema public grant usage, select on sequences to aplicacion;
+```
+
+El editor de Neon guarda en su historial lo que se ejecuta, también la contraseña. La ve quien pueda entrar en el proyecto de Neon, que ya podría cambiarla.
+
+`aplicacion` se crea así y no en la consola porque los usuarios de la consola pertenecen a `neon_superuser`: con uno de ellos, `desplegar` se niega a migrar.
+
+### 6. La conexión de la aplicación
+
+La dirección de la aplicación es la del paso 5, cambiando solo el usuario por `aplicacion` y la contraseña por la que has generado. Móntala en un editor de texto, sin guardar el archivo, y ponla como secreto del Worker de producción:
+
+```
+npx wrangler@4.177.0 login
+npx wrangler@4.177.0 secret put BASE_URL --name <nombre>
+npx wrangler@4.177.0 logout
+```
+
+`secret put` pide el valor por consola. Si pregunta si quieres crear un Worker nuevo, di que no: el nombre está mal. También se puede hacer en Cloudflare, en la configuración del Worker, como secreto y no como variable de texto. El Worker de pruebas no lleva este secreto: cada vista previa recibe el suyo.
+
+### 7. Los tokens de Cloudflare
+
+En Cloudflare, crea dos tokens de API **de la cuenta**, no de tu usuario. Cada uno con el rol `Editor` y limitado a un solo Worker:
+
+| Limitado a | Se guarda en |
+|---|---|
+| `<nombre>` | Entorno `produccion` |
+| `<nombre>-pruebas` | Entorno `vista-previa` |
+
+Los dos secretos se llaman igual. Fíjate en el entorno:
+
+```
+gh secret set CLOUDFLARE_API_TOKEN -R $R --env produccion
+gh secret set CLOUDFLARE_API_TOKEN -R $R --env vista-previa
+```
+
+No los guardes sin `--env`: los podría leer cualquier flujo del repositorio.
+
+### 8. El acceso a la base de pruebas
+
+En Neon, crea una clave de API limitada al proyecto `<nombre>-pruebas`. Una clave personal o de toda la organización también llegaría a producción. Copia además el identificador de ese proyecto, que no es su nombre:
+
+```
+gh secret set NEON_API_KEY -R $R --env vista-previa
+gh variable set NEON_PROYECTO_PRUEBAS -R $R --env vista-previa --body <identificador>
+```
+
+### 9. Comprobar y desplegar
+
+1. Comprueba que están todos. Solo se ven los nombres de los secretos:
+   ```
+   gh secret list -R $R --env produccion
+   gh secret list -R $R --env vista-previa
+   gh variable list -R $R --env vista-previa
+   ```
+   En `produccion`, `BASE_MIGRACION_URL` y `CLOUDFLARE_API_TOKEN`. En `vista-previa`, `CLOUDFLARE_API_TOKEN` y `NEON_API_KEY`, y la variable `NEON_PROYECTO_PRUEBAS`.
+2. Relanza la ejecución de `desplegar` que falló:
+   ```
+   gh run list -R $R --workflow desplegar.yml
+   gh run rerun <id> -R $R
+   ```
+   Si tiene más de 30 días, GitHub no deja: lanza otra con `gh workflow run desplegar.yml -R $R`.
+3. Cuando esté en verde, `https://<nombre>.<subdominio>.workers.dev/salud` contesta 200 con el commit. Si termina en rojo, mira [Si falla `desplegar`](#si-falla-desplegar).
+4. Escribe la especificación en el primer issue. Borra la lista de preparativos antes de ponerle `factory:lista`.
+
+Las credenciales de `vista-previa` se comprueban con el primer PR.
+
+## Operar un proyecto con servidor
+
+Al fusionar en `main`, `desplegar` aplica las migraciones, publica y pide `/salud`. Si en 2 minutos no lleva 30 segundos seguidos contestando 200 con el commit nuevo, vuelve a la versión anterior y termina en rojo.
+
+Las órdenes de `wrangler` de esta sección usan tu sesión de Cloudflare: `npx wrangler@4.177.0 login` antes y `npx wrangler@4.177.0 logout` al terminar.
+
+### Si falla `desplegar`
+
+Lee el resumen de la ejecución: dice qué ha pasado y qué versión queda publicada. Arregla la causa y relanza **la última** ejecución entera, con `gh run rerun <id> -R $R`. Después sigue lo de [`main` no está sana](#qué-hacer-en-factorybloqueada).
+
+| Dice | Qué hacer |
+|---|---|
+| Faltan variables o secretos | Guarda los que nombra, en [su entorno](#9-comprobar-y-desplegar). `CLOUDFLARE_ACCOUNT_ID` y `CLOUDFLARE_SUBDOMINIO` son variables del repositorio: `gh variable set <variable> -R $R --body <valor>` |
+| Falta el usuario `aplicacion`, le faltan permisos o tiene permiso sobre el registro | Repite el [paso 5](#5-la-base-de-producción). Si lo creaste en la consola de Neon, bórralo allí antes |
+| No se ha podido conectar con la base | Revisa `BASE_MIGRACION_URL`. Con un código que empieza por `28`, el usuario o la contraseña están mal |
+| Una migración falló con un código | [Una migración que falla](#una-migración-que-falla) |
+| `wrangler … ha fallado` | El registro solo dice la orden y el código, porque el resto puede llevar datos. Para saber la causa, repítela a mano con tu sesión, por ejemplo `npx wrangler@4.177.0 versions list --name <nombre>`. Lo más común es un token caducado o limitado a otro Worker |
+| La versión nueva no está sana y contesta 503 | La aplicación no llega a la base: revisa el secreto `BASE_URL` del Worker |
+
+No se vuelve sola a la versión anterior si esa versión no la publicó la factory. Pasa en el primer despliegue y después de cambiar un secreto del Worker.
+
+### Una migración que falla
+
+La que falla se deshace entera. Las anteriores se quedan aplicadas y la versión publicada no cambia. El registro solo dice su nombre y el [código de Postgres](https://www.postgresql.org/docs/current/errcodes-appendix.html): el mensaje puede llevar datos.
+
+Para ver el mensaje, crea en Neon una rama de la base de producción, ejecuta allí la migración y borra la rama después. No la pruebes en la principal.
+
+| Causa | Qué hacer |
+|---|---|
+| Una tabla en uso (`55P03`) o la conexión cortada | Relanza `desplegar` |
+| Un dato de producción que no cumple lo que pide la migración | Corrígelo en Neon y relanza `desplegar` |
+| La migración está mal | Corrígela en `main` con un PR tuyo y la [salida de emergencia](#salida-de-emergencia). El check `migraciones` sale en rojo, porque ya está en `main`: solo vale si **no** se llegó a aplicar. Añadir otra detrás no sirve, porque se aplican en orden. Después, actualiza los PR abiertos |
+| «Cerró la transacción por su cuenta» | La base puede haber quedado a medias. Revísala antes de relanzar |
+
+Las migraciones no se deshacen solas. En el plan gratuito, Neon solo permite recuperar las últimas 6 horas.
+
+### Revertir
+
+Vuelve a una versión anterior del código. No toca la base.
+
+```
+gh workflow run revertir.yml -R $R
+gh workflow run revertir.yml -R $R -f version=<identificador>
+```
+
+- **Sin versión**, elige la que se publicó antes de la activa con otro commit. Puede ser una que ya falló.
+- **Para ver a cuáles se puede volver**, pide una que no exista (`-f version=lista`): termina en rojo sin cambiar nada y las escribe. Solo están las 10 últimas, y solo las que publicó la factory.
+- Si la elegida no está sana, vuelve a la que había y termina en rojo con la misma lista.
+
+**Comprueba que terminó.** `desplegar` y `revertir` van de uno en uno, y GitHub solo guarda una ejecución en espera: si `revertir` está esperando y se fusiona un PR, queda cancelado. [Para las fusiones](#parar-las-fusiones) antes de lanzarlo, hasta verlo terminado:
+
+```
+gh run list -R $R --workflow revertir.yml
+```
+
+La siguiente fusión vuelve a publicar `main`: corrige antes el fallo. Y si `revertir` canceló un `desplegar` que esperaba, ese commit está sin publicar.
+
+### Parar las fusiones
+
+Apagar la factory no basta: la puerta sigue funcionando.
+
+1. No apruebes ningún PR ni fusiones a mano.
+2. Si la aprobación delegada está activa, apágala:
+   ```
+   gh variable set FACTORY_APROBACION_DELEGADA -R $R --body false
+   ```
+3. Un PR ya aprobado se fusiona solo en cuanto sus checks estén en verde. Quita la fusión automática a cada uno que tenga `factory/aprobacion` en verde:
+   ```
+   gh pr merge <pr> -R $R --disable-auto
+   ```
+4. Comprueba que no quede ningún `desplegar` en cola o en curso: `gh run list -R $R --workflow desplegar.yml`.
+
+Para reanudarlas: `gh pr merge <pr> -R $R --auto --squash` en esos PR, y la aprobación delegada otra vez a `true` si lo estaba.
+
+### Vistas previas
+
+Cada PR se publica en el Worker `<nombre>-pruebas` con su propia rama de Neon, las dos con el nombre `pr-<n>`. Al cerrarlo se borran.
+
+- **Relanza siempre `vista-previa` entero**, con `gh run rerun <id> -R $R`, nunca solo los trabajos fallidos. Todas las ejecuciones de un PR usan la misma dirección, y las pruebas podrían correr contra otro commit.
+- **No se puede crear la rama.** El plan gratuito de Neon admite 10 por proyecto. Cierra algún PR o borra en Neon las que sobren.
+- **Falla la limpieza al cerrar un PR.** Si queda la rama `pr-<n>` en Neon, la limpieza diaria lo vuelve a intentar. Si ya no queda, no la encuentra: relánzala a mano.
+  ```
+  gh run list -R $R --workflow limpiar-vistas-previas.yml
+  gh run rerun <id> -R $R
+  ```
+  Si ya no se puede relanzar, borra la vista previa con tu sesión: `npx wrangler@4.177.0 preview delete --worker-name <nombre>-pruebas --name pr-<n>`.
+
+### Permitir una migración que el check rechaza
+
+Solo si de verdad hace falta, por ejemplo para borrar una columna que el código ya no usa. Las reglas y el formato están en `docs/calidad.md` del proyecto. El orden importa:
+
+1. Abre un PR tuyo que añada la excepción a `.github/despliegue/excepciones.json`, con la migración, la regla que nombra el check y el motivo.
+2. Fusiónalo por la [salida de emergencia](#salida-de-emergencia).
+3. **Después**, actualiza el PR de la migración. El check lee las excepciones de su rama:
+   ```
+   gh pr update-branch <pr> -R $R
+   ```
+4. Espera a los checks del commit nuevo y a que pase más de un minuto desde el paso 3, y apruébalo. Una aprobación anterior [no cuenta](#revisar-y-aprobar-un-pr).
+
+### Llevar a un proyecto los arreglos del despliegue
+
+`actualizar-despachador` solo cambia `factory.yml`. Los arreglos de `.github/despliegue/` y de sus flujos se llevan a mano. Desde este repositorio, en el commit que quieras llevar y con el proyecto clonado al lado (en Windows, con Git Bash):
+
+```
+npx tsx scripts/cli/copiar-plantilla.ts --plantilla web-servidor --destino ../plantilla-nueva --propietario jordin-garcia --nombre <nombre> --descripcion x --repo-factory software-factory --sha-factory "$(git rev-parse HEAD)" --subdominio <subdominio>
+cd ../<nombre>
+git switch main && git pull && git switch -c arreglos-despliegue
+rm -r .github/despliegue/lib
+cp -R ../plantilla-nueva/.github/despliegue .github/
+git checkout -- .github/despliegue/excepciones.json
+for f in desplegar revertir vista-previa limpiar-vistas-previas; do cp ../plantilla-nueva/.github/workflows/$f.yml .github/workflows/; done
+git add -A && git diff --cached
+git diff --no-index .github/workflows/ci.yml ../plantilla-nueva/.github/workflows/ci.yml
+```
+
+El `git checkout` conserva las excepciones del proyecto. `ci.yml` no se copia, porque el proyecto puede tener cambios suyos: la última orden enseña en qué se diferencia del de la plantilla. Pasa a mano lo que falte, sobre todo en el trabajo `migraciones`.
+
+Revisa el diff, borra `../plantilla-nueva`, abre el PR y fusiónalo por la [salida de emergencia](#salida-de-emergencia).
 
 ## Cambios hechos por una persona
 
