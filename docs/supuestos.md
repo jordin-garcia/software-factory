@@ -832,6 +832,8 @@ El índice real de `proyecto-prueba` tenía 23 entradas, y la puerta escribe var
 - El porcentaje se redondea hacia abajo a un decimal, para no mostrar un 90 que no llega. `cumple` compara con enteros.
 - `metricas.json` lleva `{ metricas, criterio }`. `criterio` incluye los umbrales (`minimoTareas`, `minimoPorcentaje`) y no lleva fecha: la da el commit.
 
+**El cupo (añadido el 2026-12-29).** `metricas.cupo` da la media y el máximo de cada ventana sobre todas las ejecuciones que la midieron, como pedía la respuesta 2 de la persona operadora. No se guarda la última medición: caduca al reiniciarse la ventana y ya está en el índice. El panel no lo muestra: solo lee `criterio`.
+
 **Límites que se aceptan:**
 
 - **Los cambios de etiqueta a mano no dejan entrada.** Si el verificador bloquea una tarea y una persona la da por hecha, como sugiere su aviso, las métricas la siguen contando como bloqueada. Su costo, turnos y rondas quedan fuera de las medias. El criterio no cambia: sigue contando el problema.
