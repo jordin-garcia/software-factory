@@ -269,6 +269,7 @@ El índice completo, una entrada por ejecución, está en `ejecuciones/indice.js
 | `metricas.turnosPorTarea` | Media de turnos de agente de las tareas hechas |
 | `metricas.pausasPorCupo` | Ejecuciones de agente que acabaron en pausa: cupo agotado o trabajo cancelado sin salida. Cuenta también las de especificaciones |
 | `metricas.problemasTrasMerge` | Tareas en las que el verificador encontró `main` mal |
+| `metricas.cupo.cincoHoras`, `metricas.cupo.sieteDias` | Utilización de cada ventana del cupo, de 0 a 1: `media`, `maximo` y cuántas ejecuciones la midieron (`mediciones`). `null` si ninguna. Cuenta también las de especificaciones |
 | `criterio.tareasRiesgoBajo` | Tareas verificadas en las que todas las entradas de la puerta dicen riesgo bajo |
 | `criterio.aprobadasSinCambios` | De esas, las que aprobó una persona sin pedir cambios |
 | `criterio.porcentaje` | `aprobadasSinCambios / tareasRiesgoBajo`, truncado a un decimal |
@@ -283,7 +284,7 @@ El índice completo, una entrada por ejecución, está en `ejecuciones/indice.js
 - **`cumple` baja después de activar la delegación.** Las tareas aprobadas por la vía delegada no cuentan como aprobadas por una persona. El criterio sirve para decidir si se activa, no para vigilarla después.
 - **«Aprobadas por la persona operadora» significa «aprobadas por cualquier persona de `aprobadoras.txt`».** La puerta no guarda quién aprobó.
 - **El archivo solo se reescribe cuando entra una entrada nueva.** Si cambia la fórmula, no se actualiza hasta la siguiente.
-- **`metricas.json` no trae el cupo**, aunque la respuesta 2 de la persona operadora y la Tarea 19 lo preveían ([supuestos.md](supuestos.md#respuestas-de-la-persona-operadora-2026-11-26)). Queda pendiente. La utilización de las ventanas de 5 horas y 7 días está en `datos.cupo` de cada entrada del índice. Se mide al empezar cada rol, no lo que gasta, y la contamina el uso interactivo de la misma cuenta.
+- **El cupo se mide al empezar cada rol, no lo que gasta**, y lo contamina el uso interactivo de la misma cuenta. La media y el máximo son de todo el índice. El valor de cada ejecución, con la hora en que se reinicia cada ventana, está en `datos.cupo` de su entrada.
 
 **Permisos denegados.** `permisosDenegados` de cada entrada del índice dice qué herramienta se denegó, y `datos.denegaciones`, cuántas veces de cada tipo: `heredoc`, `codigo-salida`, `cambio-carpeta`, `git-escritura`, `git`, `archivos`, `otro` y `otra-herramienta`. Solo está si hubo alguna. La orden no se guarda, porque el índice es público. Si una orden encaja en varios tipos, cuenta en el primero de esa lista.
 

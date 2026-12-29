@@ -192,7 +192,33 @@ describe('calcularMetricas', () => {
   test('un índice vacío da ceros', () =>
     expect(calcularMetricas([])).toEqual({
       tareasHechas: 0, tareasBloqueadas: 0, rondasPorTarea: 0, costoEstimadoPorTareaUsd: 0, turnosPorTarea: 0, pausasPorCupo: 0, problemasTrasMerge: 0,
+      cupo: { cincoHoras: null, sieteDias: null },
     }));
+
+  describe('cupo', () => {
+    const conCupo = (cupo: unknown, over: Partial<ResumenEjecucion> = {}) => e({ issue: 1, rol: 'implementador', datos: { cupo }, ...over });
+
+    test('da la media y el máximo de cada ventana, y cuántas ejecuciones la midieron', () =>
+      expect(calcularMetricas([
+        conCupo({ cincoHoras: 0.1, sieteDias: 0.5 }), conCupo({ cincoHoras: 0.9, sieteDias: 0.51 }), conCupo({ cincoHoras: 0.2, sieteDias: 0.52 }),
+      ]).cupo).toEqual({ cincoHoras: { mediciones: 3, media: 0.4, maximo: 0.9 }, sieteDias: { mediciones: 3, media: 0.51, maximo: 0.52 } }));
+
+    test('cuenta todas las ejecuciones, también las de especificación y las que no terminaron', () =>
+      expect(calcularMetricas([
+        conCupo({ cincoHoras: 0, sieteDias: 0 }, { tipo: 'especificacion', rol: 'planificador' }), conCupo({ cincoHoras: 1, sieteDias: 0.3 }, { resultado: 'en-pausa' }),
+      ]).cupo.cincoHoras).toEqual({ mediciones: 2, media: 0.5, maximo: 1 }));
+
+    test('una ventana sin dato no cuenta como cero', () =>
+      expect(calcularMetricas([conCupo({ cincoHoras: 0.4, sieteDias: null }), conCupo({ cincoHoras: null, sieteDias: null }), conCupo(null)]).cupo)
+        .toEqual({ cincoHoras: { mediciones: 1, media: 0.4, maximo: 0.4 }, sieteDias: null }));
+
+    test('las medias se redondean a cuatro decimales', () =>
+      expect(calcularMetricas([0.1, 0.1, 0.2].map(n => conCupo({ cincoHoras: n, sieteDias: null }))).cupo.cincoHoras?.media).toBe(0.1333));
+
+    test('unos datos raros no la rompen ni cuentan', () =>
+      expect(calcularMetricas(['x', 3, [], {}, { cincoHoras: '0.5' }, { cincoHoras: Number.NaN }].map(c => conCupo(c))).cupo)
+        .toEqual({ cincoHoras: null, sieteDias: null }));
+  });
 });
 
 describe('contenidoMetricas', () => {

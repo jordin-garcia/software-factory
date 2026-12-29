@@ -7,9 +7,13 @@ export const MIN_PORCENTAJE_DELEGACION = 90;
 /** Junto al índice, en la rama de datos. */
 export const RUTA_METRICAS = 'ejecuciones/metricas.json';
 
+/** La utilización de una ventana del cupo, de 0 a 1. Se mide al empezar cada ejecución de agente: no es lo que gasta. */
+export interface UsoCupo { mediciones: number; media: number; maximo: number }
 export interface Metricas {
   tareasHechas: number; tareasBloqueadas: number; rondasPorTarea: number;
   costoEstimadoPorTareaUsd: number; turnosPorTarea: number; pausasPorCupo: number; problemasTrasMerge: number;
+  /** Cada ventana es null si ninguna ejecución la midió. */
+  cupo: { cincoHoras: UsoCupo | null; sieteDias: UsoCupo | null };
 }
 export interface CriterioDelegacion {
   tareasRiesgoBajo: number; aprobadasSinCambios: number; porcentaje: number; problemasTrasMerge: number; cumple: boolean;
@@ -53,6 +57,13 @@ const redondear = (n: number, decimales: number) => Math.round(n * 10 ** decimal
 const media = (valores: number[]) => (valores.length === 0 ? 0 : valores.reduce((a, b) => a + b, 0) / valores.length);
 const suma = (entradas: ResumenEjecucion[], valor: (r: ResumenEjecucion) => number) => entradas.reduce((a, r) => a + valor(r), 0);
 
+function usoCupo(indice: ResumenEjecucion[], ventana: keyof Metricas['cupo']): UsoCupo | null {
+  const valores = indice.map(r => (dato(r, 'cupo') as Partial<Record<string, unknown>> | null | undefined)?.[ventana])
+    .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  if (valores.length === 0) return null;
+  return { mediciones: valores.length, media: redondear(media(valores), 4), maximo: valores.reduce((a, b) => Math.max(a, b)) };
+}
+
 export function calcularMetricas(indice: ResumenEjecucion[]): Metricas {
   const tareas = porTarea(indice);
   const hechas = tareas.filter(t => estadoFinal(t) === HECHA);
@@ -65,6 +76,7 @@ export function calcularMetricas(indice: ResumenEjecucion[]): Metricas {
     turnosPorTarea: redondear(media(hechas.map(t => suma(t, r => r.turnos ?? 0))), 2),
     pausasPorCupo: indice.filter(r => r.resultado === 'en-pausa').length,
     problemasTrasMerge: tareas.filter(conProblema).length,
+    cupo: { cincoHoras: usoCupo(indice, 'cincoHoras'), sieteDias: usoCupo(indice, 'sieteDias') },
   };
 }
 

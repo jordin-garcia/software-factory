@@ -81,6 +81,37 @@ describe.each(conSecretos)('$id', ({ id, trabajo }) => {
     }
   });
 
+  // Los atributos de la raíz valen para todo el repositorio, aunque el archivo no se descargue.
+  test.each(['* text eol=crlf', '* ident', '* working-tree-encoding=UTF-16LE'])('un .gitattributes en la raíz con «%s» no cambia lo que se descarga', atributos => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'atributos-')));
+    try {
+      const origen = join(dir, 'origen');
+      const copia = join(dir, 'copia');
+      const archivos = { '.github/despliegue/a.ts': 'const a = 1;\n// $Id$\n', 'migraciones/0001_a.sql': 'select 1; -- $Id$\n' };
+      const git = (cwd: string, args: string[], env?: Record<string, string>) => {
+        const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, ...env } });
+        expect(r.status, r.stderr).toBe(0);
+      };
+      git(dir, ['init', '-q', origen]);
+      const confirmar = (contenidos: Record<string, string>) => {
+        for (const [ruta, texto] of Object.entries(contenidos)) { mkdirSync(dirname(join(origen, ruta)), { recursive: true }); writeFileSync(join(origen, ruta), texto); }
+        git(origen, ['add', ...Object.keys(contenidos)]);
+        git(origen, ['-c', 'user.name=a', '-c', 'user.email=a@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'a']);
+      };
+      confirmar(archivos);
+      confirmar({ '.gitattributes': `.gitattributes -text\n${atributos.replace('*', '.github/**')}\n${atributos.replace('*', 'migraciones/**')}\n` });
+      // Todas las órdenes de git de actions/checkout reciben el `env` del paso.
+      const { env } = una('actions/checkout')!;
+      git(dir, ['init', '-q', copia], env);
+      git(copia, ['fetch', '-q', '--depth=1', origen, 'HEAD'], env);
+      git(copia, ['sparse-checkout', 'set', '--no-cone', '.github/despliegue', 'migraciones'], env);
+      git(copia, ['checkout', '-q', '--force', 'FETCH_HEAD'], env);
+      for (const [ruta, texto] of Object.entries(archivos)) expect(readFileSync(join(copia, ruta), 'utf8'), ruta).toBe(texto);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('no usa la caché de npm', () => {
     const node = una('actions/setup-node');
     expect(node?.with?.cache).toBeUndefined();
