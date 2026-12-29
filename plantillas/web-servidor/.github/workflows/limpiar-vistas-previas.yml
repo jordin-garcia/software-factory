@@ -36,6 +36,9 @@ jobs:
             migraciones
           # El modo cono traería también los archivos de la raíz, y su package.json puede hacer que npm instale otras dependencias.
           sparse-checkout-cone-mode: false
+        env:
+          # El árbol vacío de git como fuente de atributos: un .gitattributes en la raíz cambiaría lo que se descarga, aunque él no se descargue.
+          GIT_ATTR_SOURCE: 4b825dc642cb6eb9a060e54bf8d69288fbee4904
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22

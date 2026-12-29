@@ -925,7 +925,7 @@ Tarea 6 del [plan de la plantilla con servidor](superpowers/plans/2026-12-25-web
 - **`versions list` solo da las 10 últimas versiones.** Si la activa no está entre ellas, no hay vuelta atrás automática, y el mensaje lo dice.
 - **El trabajo `migraciones` del `ci.yml` de la plantilla tenía el mismo problema de `workspaces`.** No tiene secretos, pero un PR podía cambiar el Squawk que lo revisa. Necesita la descarga completa, así que instala con `npm ci --ignore-scripts --workspaces=false`. Un test lo comprueba con una raíz hostil.
 
-**Pendiente:** un `.gitattributes` en la raíz sigue cambiando cómo se descargan los scripts, aunque él no se descargue. No permite elegir qué se ejecuta, pero puede dejar sin funcionar `desplegar` y `revertir` hasta que se corrija.
+**Resuelto el 2026-12-29:** un `.gitattributes` en la raíz cambiaba cómo se descargan los scripts y las migraciones, aunque él no se descargue, y podía dejar sin funcionar `desplegar` y `revertir`. La descarga de los cuatro flujos con secretos lleva ahora `GIT_ATTR_SOURCE` con el árbol vacío de git, así que ningún atributo del repositorio cuenta. Comprobado en local, con las órdenes de git que usa `actions/checkout`; falta verlo en un runner. Los proyectos ya creados no lo llevan hasta que se copie ([cómo](operacion.md#llevar-a-un-proyecto-los-arreglos-del-despliegue)).
 
 ## Vista previa por PR (fase 4, 2026-12-27)
 
