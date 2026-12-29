@@ -100,5 +100,5 @@ En los registros públicos de la tarea 10 no hay credenciales ni direcciones de 
 ### Lo que hay que tener en cuenta
 
 - **La aprobación de la segunda migración no la dio una persona leyendo el PR.** La puerta la exigió por riesgo alto, y la dio un agente con la cuenta de la persona operadora, por encargo suyo. El índice la registra como `humana`: la factory no puede distinguirlo.
-- **El implementador no pudo ejecutar los e2e en ninguna tarea.** La orden `tsx` abre un socket que el sandbox no permite (`EPERM`). La plantilla ya arranca con `node --import tsx`, comprobado imitando ese bloqueo, no en el sandbox. `prueba-servidor` se creó antes y no lleva el arreglo.
+- **El implementador no pudo ejecutar los e2e en ninguna tarea.** La orden `tsx` abre un socket que el sandbox no permite (`EPERM`). La plantilla ya arranca con `node --import tsx`, comprobado imitando ese bloqueo, no en el sandbox. `prueba-servidor` se creó antes y lo recibió después, el 2026-12-29, con el [PR #15](https://github.com/jordin-garcia/prueba-servidor/pull/15). Con el bloqueo imitado, allí pasan los 6 e2e. En el sandbox se verá en su próxima tarea.
 - La segunda migración añade dos columnas y no una, como decía la especificación de la fase: con una sola, lo contado antes o durante un `revertir` saldría como de escritorio.

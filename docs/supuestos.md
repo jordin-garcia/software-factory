@@ -832,7 +832,7 @@ El índice real de `proyecto-prueba` tenía 23 entradas, y la puerta escribe var
 - El porcentaje se redondea hacia abajo a un decimal, para no mostrar un 90 que no llega. `cumple` compara con enteros.
 - `metricas.json` lleva `{ metricas, criterio }`. `criterio` incluye los umbrales (`minimoTareas`, `minimoPorcentaje`) y no lleva fecha: la da el commit.
 
-**El cupo (añadido el 2026-12-29).** `metricas.cupo` da la media y el máximo de cada ventana sobre todas las ejecuciones que la midieron, como pedía la respuesta 2 de la persona operadora. No se guarda la última medición: caduca al reiniciarse la ventana y ya está en el índice. El panel no lo muestra: solo lee `criterio`.
+**El cupo (añadido el 2026-12-29).** `metricas.cupo` da la media y el máximo de cada ventana sobre todas las ejecuciones que la midieron, como pedía la respuesta 2 de la persona operadora. No es la forma prevista en [Tarea 19](#respuestas-de-la-persona-operadora-2026-11-26), que era la última medición y las ejecuciones por rol: la última medición caduca al reiniciarse la ventana y ya está en el índice, y el recuento por rol no se guarda. El panel no lo muestra: solo lee `criterio`.
 
 **Límites que se aceptan:**
 
@@ -925,7 +925,9 @@ Tarea 6 del [plan de la plantilla con servidor](superpowers/plans/2026-12-25-web
 - **`versions list` solo da las 10 últimas versiones.** Si la activa no está entre ellas, no hay vuelta atrás automática, y el mensaje lo dice.
 - **El trabajo `migraciones` del `ci.yml` de la plantilla tenía el mismo problema de `workspaces`.** No tiene secretos, pero un PR podía cambiar el Squawk que lo revisa. Necesita la descarga completa, así que instala con `npm ci --ignore-scripts --workspaces=false`. Un test lo comprueba con una raíz hostil.
 
-**Resuelto el 2026-12-29:** un `.gitattributes` en la raíz cambiaba cómo se descargan los scripts y las migraciones, aunque él no se descargue, y podía dejar sin funcionar `desplegar` y `revertir`. La descarga de los cuatro flujos con secretos lleva ahora `GIT_ATTR_SOURCE` con el árbol vacío de git, así que ningún atributo del repositorio cuenta. Comprobado en local, con las órdenes de git que usa `actions/checkout`; falta verlo en un runner. Los proyectos ya creados no lo llevan hasta que se copie ([cómo](operacion.md#llevar-a-un-proyecto-los-arreglos-del-despliegue)).
+**Resuelto el 2026-12-29:** un `.gitattributes` en la raíz cambiaba cómo se descargan los scripts y las migraciones, aunque él no se descargue, y podía dejar sin funcionar `desplegar` y `revertir`. La descarga de los cuatro flujos con secretos lleva ahora `GIT_ATTR_SOURCE` con el árbol vacío de git, así que ningún atributo del repositorio cuenta. Con un `.gitattributes` hostil se comprobó en local, con las órdenes de git que usa `actions/checkout`. En un runner, con git 2.56.1 y sin `.gitattributes`, la descarga funciona y la vista previa se publica ([run](https://github.com/jordin-garcia/prueba-servidor/actions/runs/52612230302/job/162805330231)). `revertir` y la limpieza no se han lanzado con el cambio. Un proyecto ya creado no lo lleva hasta que se copia ([cómo](operacion.md#llevar-a-un-proyecto-los-arreglos-del-despliegue)); el de `prueba-servidor` es el [PR #16](https://github.com/jordin-garcia/prueba-servidor/pull/16).
+
+**Ventana de `enforce_admins` del 2026-12-29.** El [PR #15](https://github.com/jordin-garcia/prueba-servidor/pull/15) de `prueba-servidor`, el arreglo de los e2e, lo fusionó la persona operadora por la salida de emergencia a las 20:14:53 UTC (`3553977`). No se anotó a qué hora se abrió la ventana: fue después de las 20:11:09, cuando la API aún la daba por cerrada, así que duró menos de 4 minutos. La API confirma que `enforce_admins` volvió a quedar activo. Antes, un agente autorizado por la persona operadora intentó abrirla y el proxy de su sesión lo rechazó con un 403, sin cambiar nada.
 
 ## Vista previa por PR (fase 4, 2026-12-27)
 
