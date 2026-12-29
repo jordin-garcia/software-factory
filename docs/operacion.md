@@ -286,6 +286,8 @@ El índice completo, una entrada por ejecución, está en `ejecuciones/indice.js
 - **El archivo solo se reescribe cuando entra una entrada nueva.** Si cambia la fórmula, no se actualiza hasta la siguiente.
 - **El cupo se mide al empezar cada rol, no lo que gasta**, y lo contamina el uso interactivo de la misma cuenta. La media y el máximo son de todo el índice. El valor de cada ejecución, con la hora en que se reinicia cada ventana, está en `datos.cupo` de su entrada.
 
+**Modelos.** `modelo` de cada entrada del índice es el alias configurado (`opus`, `sonnet`). `datos.modelos` dice qué modelos respondieron de verdad, por ejemplo `["claude-opus-5-6"]`. Lo normal es uno; hay más si Claude Code cambió de modelo a mitad. No está si ninguno llegó a responder, ni en las entradas anteriores a este cambio. Un alias puede pasar a otro modelo al subir la versión de Claude Code: compara `datos.modelos` antes y después.
+
 **Permisos denegados.** `permisosDenegados` de cada entrada del índice dice qué herramienta se denegó, y `datos.denegaciones`, cuántas veces de cada tipo: `heredoc`, `codigo-salida`, `cambio-carpeta`, `git-escritura`, `git`, `archivos`, `otro` y `otra-herramienta`. Solo está si hubo alguna. La orden no se guarda, porque el índice es público. Si una orden encaja en varios tipos, cuenta en el primero de esa lista.
 
 ## Revisor externo

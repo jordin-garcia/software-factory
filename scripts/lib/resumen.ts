@@ -71,6 +71,20 @@ export function contarHerramientas(eventos: EventoStream[]): Record<string, numb
   return cuenta;
 }
 
+/** Con esta forma, ni un texto del agente ni `<synthetic>`, que marca los mensajes que no escribe ningún modelo. */
+const MODELO = /^claude-[a-z0-9.-]{1,60}$/;
+
+/** El modelo que firma una respuesta. Null si no es una respuesta de un modelo. */
+export function modeloDeRespuesta(e: EventoStream): string | null {
+  const modelo = e.type === 'assistant' && esObjeto(e.message) ? texto(e.message.model) : null;
+  return modelo !== null && MODELO.test(modelo) ? modelo : null;
+}
+
+/** Los modelos que respondieron, sin repetir y en orden. Lo normal es uno; hay más si Claude Code cambió de modelo a mitad. */
+export function extraerModelos(eventos: EventoStream[]): string[] {
+  return [...new Set(eventos.flatMap(e => modeloDeRespuesta(e) ?? []))];
+}
+
 export function extraerResultado(eventos: EventoStream[]): ResultadoAgente | null {
   const r = eventos.findLast(e => e.type === 'result');
   if (!r) return null;
@@ -142,6 +156,7 @@ export function construirResumen(p: {
   if (fin < inicio) throw new Error('La ejecución termina antes de empezar');
   const r = extraerResultado(p.eventos);
   const denegaciones = contarDenegaciones(p.eventos);
+  const modelos = extraerModelos(p.eventos);
   return {
     ...p.base,
     duracionSeg: Math.round((fin - inicio) / 1000),
@@ -153,6 +168,7 @@ export function construirResumen(p: {
     permisosDenegados: r?.permisosDenegados ?? [],
     datos: {
       ...p.datos, cupo: extraerCupo(p.eventos),
+      ...(modelos.length > 0 ? { modelos } : {}),
       ...(Object.keys(denegaciones).length > 0 ? { denegaciones } : {}),
     },
   };
