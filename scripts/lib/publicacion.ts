@@ -1,6 +1,6 @@
 import { type ArchivoCambiado, type ConfigClasificador, clasificarDiff, rutasProhibidas } from './clasificador.js';
 import { tipoDeDenegacion } from './denegaciones.js';
-import type { EventoStream } from './resumen.js';
+import { modeloDeRespuesta, type EventoStream } from './resumen.js';
 import type { Resultado } from './tipos.js';
 
 export type AccionPublicacion = 'publicar' | 'bloquear' | 'pausar';
@@ -155,8 +155,9 @@ export function reducirEventos(eventos: EventoStream[]): EventoStream[] {
     if (e.type === 'assistant') {
       const contenido = esObjeto(e.message) && Array.isArray(e.message.content) ? e.message.content : [];
       const usos = contenido.filter(esObjeto).filter(b => b.type === 'tool_use' && typeof b.name === 'string');
-      return usos.length > 0
-        ? [{ type: 'assistant', message: { content: usos.map(b => ({ type: 'tool_use', name: b.name })) } }]
+      const model = modeloDeRespuesta(e);
+      return usos.length > 0 || model !== null
+        ? [{ type: 'assistant', message: { ...(model !== null ? { model } : {}), content: usos.map(b => ({ type: 'tool_use', name: b.name })) } }]
         : [];
     }
     if (e.type === 'rate_limit_event' && esObjeto(e.rate_limit_info)) {

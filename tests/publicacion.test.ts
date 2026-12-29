@@ -5,7 +5,7 @@ import {
   contieneSecreto, cuerpoPr, decidirPublicacion, desenlace, leerEjecucion, leerEnlaces, leerNumstat, motivoBloqueo,
   ramaDeTarea, reducirEventos,
 } from '../scripts/lib/publicacion.js';
-import { construirResumen, contarHerramientas, extraerCupo, extraerResultado, leerStream } from '../scripts/lib/resumen.js';
+import { construirResumen, contarHerramientas, extraerCupo, extraerModelos, extraerResultado, leerStream } from '../scripts/lib/resumen.js';
 
 const cfg = { rutasSensibles: [], maxLineasDiff: 400 };
 const a = (ruta: string, n = 10) => ({ ruta, adiciones: n, eliminaciones: 0 });
@@ -181,6 +181,7 @@ describe('reducirEventos', () => {
   test('conserva lo que necesita el resumen', () => {
     expect(contarHerramientas(reducidos)).toEqual(contarHerramientas(eventos));
     expect(extraerCupo(reducidos)).toEqual(extraerCupo(eventos));
+    expect(extraerModelos(reducidos)).toEqual(['claude-sonnet-5-5']);
     const antes = extraerResultado(eventos)!;
     expect(extraerResultado(reducidos)).toMatchObject({
       turnos: antes.turnos, costoEstimadoUsd: antes.costoEstimadoUsd, permisosDenegados: antes.permisosDenegados,
@@ -193,6 +194,13 @@ describe('reducirEventos', () => {
     expect(texto).not.toMatch(/\/home\/runner|"input"|"text"|"thinking"|session_id|tool_input/);
     expect(extraerResultado(reducidos)!.texto).toBe('');
   });
+
+  test('conserva el modelo de una respuesta sin herramientas, sin su texto', () =>
+    expect(reducirEventos([{ type: 'assistant', message: { model: 'claude-opus-5-6', content: [{ type: 'text', text: 'x' }] } }]))
+      .toEqual([{ type: 'assistant', message: { model: 'claude-opus-5-6', content: [] } }]));
+
+  test('no conserva un modelo que no tiene forma de modelo', () =>
+    expect(reducirEventos([{ type: 'assistant', message: { model: 'texto del agente', content: [] } }])).toEqual([]));
 
   test('de una orden denegada solo conserva el tipo', () =>
     expect(reducidos.find(e => e.type === 'result')!.permission_denials).toEqual([{ tool_name: 'Bash', tipo: 'heredoc' }]));

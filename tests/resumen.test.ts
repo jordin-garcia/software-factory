@@ -4,7 +4,7 @@ import { describe, expect, test } from 'vitest';
 import { TIPOS_DENEGACION } from '../scripts/lib/denegaciones.js';
 import {
   type EventoStream, type ResultadoAgente, clasificarSalida, construirResumen, contarHerramientas, extraerCupo,
-  extraerResultado, leerStream, necesitaOperadora,
+  extraerModelos, extraerResultado, leerStream, necesitaOperadora,
 } from '../scripts/lib/resumen.js';
 
 const fixture = (nombre: string) => leerStream(readFileSync(`tests/fixtures/${nombre}`, 'utf8').split('\n'));
@@ -109,6 +109,25 @@ describe('extraerCupo', () => {
     }));
 });
 
+describe('extraerModelos', () => {
+  const de = (...modelos: unknown[]) => extraerModelos(modelos.map(model => ({ type: 'assistant', message: { model, content: [] } })));
+
+  test('lee el modelo que respondió en el fixture real', () => expect(extraerModelos(ok)).toEqual(['claude-sonnet-5-5']));
+
+  test('si cambia a mitad, da cada uno una vez y en orden', () =>
+    expect(de('claude-opus-5-6', 'claude-opus-5-6', 'claude-opus-4-8', 'claude-opus-5-6')).toEqual(['claude-opus-5-6', 'claude-opus-4-8']));
+
+  // El límite llega en un mensaje sintético: ningún modelo respondió, aunque el arranque anuncie uno.
+  test('sin respuesta de ningún modelo no hay ninguno', () => expect(extraerModelos(limite)).toEqual([]));
+
+  // El índice es público: solo entra lo que tiene forma de modelo.
+  test('ignora lo que no es un identificador de modelo', () =>
+    expect(de('<synthetic>', 'texto del agente', 'claude-x y', 'claude-' + 'a'.repeat(100), 3, null, undefined)).toEqual([]));
+
+  test('un evento sin mensaje no rompe nada', () =>
+    expect(extraerModelos([{ type: 'assistant' }, { type: 'user', message: { model: 'claude-opus-5-6' } }])).toEqual([]));
+});
+
 describe('clasificarSalida', () => {
   const clasificar = (eventos: EventoStream[], codigoSalida: number, stderr = '') =>
     clasificarSalida({ codigoSalida, resultado: extraerResultado(eventos), stderr, cupo: extraerCupo(eventos) });
@@ -191,6 +210,12 @@ describe('construirResumen', () => {
   test('guarda en datos cuántas denegaciones hubo de cada tipo', () =>
     expect(resumen.datos?.denegaciones).toEqual({ heredoc: 1 }));
 
+  test('guarda en datos los modelos que respondieron, y en modelo el configurado', () =>
+    expect(resumen).toMatchObject({ modelo: 'sonnet', datos: { modelos: ['claude-sonnet-5-5'] } }));
+
+  test('si no respondió ninguno, no lleva modelos', () =>
+    expect(construirResumen({ base, eventos: limite, resultado: 'en-pausa', estadoResultante: 'x' }).datos).not.toHaveProperty('modelos'));
+
   test('sin evento de cupo, datos.cupo es null y se conservan los demás datos', () =>
     expect(construirResumen({ base, eventos: conEsquema, resultado: 'termino', estadoResultante: 'x', datos: { pr: 4 } }).datos)
       .toEqual({ pr: 4, cupo: null }));
@@ -217,6 +242,12 @@ describe('esquema del resumen', () => {
     expect(con({ heredoc: 1 })).toBe(true);
     expect(con({ 'texto del agente': 1 })).toBe(false);
     expect(con({ heredoc: 'texto del agente' })).toBe(false);
+  });
+
+  test('solo acepta identificadores de modelo', () => {
+    const con = (modelos: unknown) => validar({ ...resumen(), datos: { modelos } });
+    expect(con(['claude-opus-5-6', 'claude-sonnet-5-6'])).toBe(true);
+    for (const malo of [[], ['texto del agente'], ['claude-opus-5-6', 'claude-opus-5-6'], 'claude-opus-5-6']) expect(con(malo)).toBe(false);
   });
 
   test('acepta los resúmenes que se construyen', () => {
