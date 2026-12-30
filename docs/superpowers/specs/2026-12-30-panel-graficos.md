@@ -1,6 +1,6 @@
 # Panel: gráficos nuevos
 
-**Estado:** pendiente de aprobación. La persona operadora vio la maqueta el 2026-12-30 y pidió dos cambios de texto, ya incluidos.
+**Estado:** pendiente de aprobación. La persona operadora vio la maqueta el 2026-12-30 y pidió cambios en el título y la hora, ya incluidos.
 
 **Referencia visual:** [maqueta.html](2026-12-30-panel-graficos/maqueta.html), que se abre en el navegador. Su código de dibujo está en [orquestador.js](2026-12-30-panel-graficos/orquestador.js), [graficos.js](2026-12-30-panel-graficos/graficos.js) y [estilos.css](2026-12-30-panel-graficos/estilos.css). Es desechable: sirve para copiar formas, medidas y colores, no como código de producción.
 
@@ -48,8 +48,8 @@ El panel conserva todos sus bloques, datos y textos, y cambia el dibujo de sus g
 
 - La cabecera tiene un solo texto: el `h1` «IA Software Factory». Desaparecen «Planta de la factory» y el rótulo aparte. El `h1` conserva la fuente que tenía el rótulo (mayúsculas por CSS, peso 600, espaciado de 0.12em, color `--rotulo`) con un tamaño de `clamp(1.25rem, 5vw, 2rem)`.
 - El `<title>` de `index.html` pasa a «IA Software Factory».
-- «(hora de Guatemala)» pasa a «UTC-6» en todos los textos con hora: «En vivo · leído a las 20:20 UTC-6», «Actualizado 05/03 a las 01:04 UTC-6» y «Sin datos en vivo hasta las 01:00 UTC-6: se agotó el cupo de la API de GitHub.» La hora se calcula igual que ahora.
-- En la barra inferior, «Zona horaria» dice «UTC-6».
+- «(hora de Guatemala)» pasa a «(UTC-6)» en todos los textos con hora: «En vivo · leído a las 20:20 (UTC-6)», «Actualizado 05/03 a las 01:04 (UTC-6)» y «Sin datos en vivo hasta las 01:00 (UTC-6): se agotó el cupo de la API de GitHub.» La hora se calcula igual que ahora.
+- En la barra inferior, «Zona horaria» dice «UTC-6», sin paréntesis.
 
 **2. Tarjetas y ancho**
 
@@ -98,7 +98,7 @@ El panel conserva todos sus bloques, datos y textos, y cambia el dibujo de sus g
 
 **Textos**
 - Hay un solo `h1`, «IA Software Factory», y ese texto aparece una vez en la página. «Planta de la factory» y «Guatemala» no aparecen en ningún texto visible ni en `<title>`.
-- Los tres textos con hora terminan su hora en «UTC-6», con cualquier zona horaria del navegador.
+- Los tres textos con hora llevan «(UTC-6)» justo después de la hora, con cualquier zona horaria del navegador.
 
 **Nada se pierde**
 - Siguen a la vista las cuatro cifras clave, «Agentes», el orquestador, «Avance», «Especificaciones en curso», las siete estaciones, las dos ramas, «Costo», «Herramientas», «Delegación» y las cinco tarjetas de la barra inferior.
