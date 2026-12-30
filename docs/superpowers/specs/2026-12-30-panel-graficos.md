@@ -32,7 +32,7 @@ El implementador no tiene red y solo lee el repositorio del panel y su tarea. Po
 
 El panel conserva todos sus bloques, datos y textos, y cambia el dibujo de sus gráficos por el de `docs/referencia-graficos/`: `orquestador.js` (la esfera y los agentes), `graficos.js` (los demás) y `estilos.css`. Son una referencia de formas, medidas y colores: se reescriben como componentes de React, sin copiar su manipulación del DOM ni su `innerHTML`.
 
-**Hazlo en 9 tareas, en este orden. Cada una, de 300 líneas cambiadas como mucho contando los tests:** el límite de la factory es de 400 para el PR entero y hay que dejar sitio para una ronda de cambios.
+**Hazlo en 10 tareas, en este orden. Cada una, de 300 líneas cambiadas como mucho contando los tests:** el límite de la factory es de 400 para el PR entero y hay que dejar sitio para una ronda de cambios.
 
 1. **Textos de la cabecera y de la hora.**
 2. **Tarjetas y ancho de la página.**
@@ -41,8 +41,9 @@ El panel conserva todos sus bloques, datos y textos, y cambia el dibujo de sus g
 5. **Orquestador, dibujo** y animaciones.
 6. **Donas** de «Avance» y de costo por agente, con un componente común.
 7. **Gráfica de costo** y curva de la cifra «Costo estimado».
-8. **Barras segmentadas y medidor** de «Delegación».
-9. **Línea de estaciones** y barra inferior.
+8. **Costo, recuadro y tabla:** el recuadro al recorrer la gráfica y la tabla desplegable.
+9. **Barras y medidor** de «Delegación».
+10. **Línea de estaciones** y barra inferior.
 
 **1. Textos**
 
@@ -60,7 +61,7 @@ El panel conserva todos sus bloques, datos y textos, y cambia el dibujo de sus g
 **3. Hexágono de vidrio**
 
 - Borde exterior azul, interior del color del agente e icono claro con brillo. Si el agente trabaja, el halo es intenso y late; si no, es tenue y fijo.
-- Las tres primeras cifras clave llevan un hexágono decorativo: controles (azul), marca de verificación (verde) y procesador (ámbar), que solo brilla si trabaja algún agente. Por debajo de 720 px no se muestran.
+- Las tres primeras cifras clave llevan un hexágono decorativo: controles (azul), marca de verificación (verde) y procesador (azul claro: el ámbar es del Revisor), que solo brilla si trabaja algún agente. Por debajo de 720 px no se muestran.
 
 **4 y 5. Orquestador**
 
@@ -72,19 +73,24 @@ El panel conserva todos sus bloques, datos y textos, y cambia el dibujo de sus g
 
 **6. Donas:** segmentos separados, con degradado, brillo y borde claro, y un anillo exterior punteado. Un valor de 0 no dibuja segmento. Con un solo valor, el anillo se ve completo.
 
-**7. Costo**
+**7 y 8. Costo**
 
-- La gráfica muestra **todos** los issues con costo, del número más bajo al más alto, no solo los 15 de la lista. Lleva eje vertical en USD, números de issue en el horizontal, el total (azul, con relleno) y la parte del Revisor (`#fbbf24`), con una leyenda en texto: «Total por issue, en USD» y «Parte del Revisor».
-- Las marcas de los ejes se adaptan a los datos: entre 3 y 6 en el vertical y 10 como mucho en el horizontal. Con un solo issue se ve un punto.
+- La gráfica muestra **todos** los issues con costo, del número más bajo al más alto, no solo los 15 de la lista. Lleva eje vertical en USD, números de issue en el horizontal, el total (`#e3f6ff` con halo azul y relleno tenue) y la parte del Revisor (`#fbbf24`), con una leyenda en texto: «Total por issue, en USD» y «Parte del Revisor».
+- Las marcas de los ejes se adaptan a los datos: entre 3 y 6 en el vertical y 10 como mucho en el horizontal. Con un solo issue se ve un punto. En pantalla, sus números miden 10 px o más, también a 390 px: ahí se muestran menos.
+- Las especificaciones no pasan por el Revisor: no tienen punto en su línea, que sigue hasta la tarea siguiente en lugar de caer a 0.
+- El issue más caro lleva escrito su número y su costo, y el último, un punto.
+- Al pasar el ratón, tocar o recorrer la gráfica con las flechas del teclado, una línea vertical marca el issue más cercano y un recuadro muestra su nombre, el total y la parte del Revisor. Escape lo cierra. El recuadro se escribe como texto, nunca como HTML.
+- Debajo, «Ver los N issues en una tabla» despliega todos los issues con su total y su parte del Revisor («—» en las especificaciones), del más reciente al más antiguo.
 - La cifra «Costo estimado» lleva una curva decorativa con el costo acumulado por issue, en ese mismo orden. Con menos de dos issues no aparece.
 - La lista de los 15 más recientes sigue igual y, desde 1200 px, va en dos columnas.
 
-**8. Barras y medidor**
+**9. Barras y medidor**
 
-- Todas las barras (costo, herramientas y delegación) se ven como segmentos inclinados sobre una pista oscura que ocupa todo el ancho. Las proporciones no cambian.
-- El medidor lleva escala, aguja en el porcentaje y marca blanca en el mínimo.
+- Todas las barras (costo, herramientas y delegación) son continuas, de 10 px de alto, con brillo y el extremo final redondeado, sobre una pista oscura con trama inclinada que ocupa todo el ancho. La trama va solo en la pista: encima de los datos taparía los tramos pequeños.
+- Entre dos tramos hay 2 px de separación, y todo tramo con valor mide 2 px como mínimo. Las proporciones no cambian.
+- El medidor lleva escala, aguja en el porcentaje y una marca blanca en el mínimo, con su texto: «mín. 90 %».
 
-**9. Línea y barra inferior**
+**10. Línea y barra inferior**
 
 - Estaciones y ramas de vidrio con degradado de su color. Las que tienen issues llevan más brillo y esquinas marcadas; las vacías se atenúan.
 - La línea horizontal ajusta su altura al contenido: las ramas se dibujan justo debajo de las fichas de Implementar y Aprobar, con `y` de 285 como mínimo, y el dibujo termina 10 px después de lo último que se ve. Nunca se superponen fichas y ramas.
@@ -103,12 +109,15 @@ El panel conserva todos sus bloques, datos y textos, y cambia el dibujo de sus g
 **Nada se pierde**
 - Siguen a la vista las cuatro cifras clave, «Agentes», el orquestador, «Avance», «Especificaciones en curso», las siete estaciones, las dos ramas, «Costo», «Herramientas», «Delegación» y las cinco tarjetas de la barra inferior.
 - Los nombres accesibles de estaciones, ramas, fichas y agentes no cambian.
-- Todo dato de un gráfico está también en texto a la vista, salvo los valores por issue anteriores a los 15 de la lista, y los gráficos nuevos llevan `aria-hidden`.
+- Todo dato de un gráfico está también en texto: a la vista o en la tabla desplegable de costo. Los dibujos nuevos llevan `aria-hidden`; el contenedor de la gráfica de costo recibe el foco y tiene nombre accesible.
 
 **Gráficos**
 - La función de geometría del orquestador devuelve lo mismo en dos llamadas y todos los puntos caen dentro de la esfera.
 - Con el Revisor trabajando, solo su rayo lleva luz. Sin agentes trabajando, ninguno.
-- Con 16 issues con costo, la gráfica tiene 16 puntos y la lista, 15 barras. Una tarea sin ejecuciones del Revisor vale 0 en su línea.
+- Con 16 issues con costo, la gráfica tiene 16 puntos y la lista, 15 barras. Una tarea sin ejecuciones del Revisor vale 0 en su línea; una especificación no tiene punto en ella.
+- La tabla de costo tiene una fila por issue, también los que no salen en la lista de 15.
+- Con el foco en la gráfica, la flecha izquierda muestra el issue anterior y Escape cierra el recuadro.
+- Con 11, 3 y 5 usos en una herramienta frente a 633 en otra, los tres tramos se ven a 390 px.
 - Con todos los costos a 0, con un solo issue y sin costos no hay `NaN` ni errores en el dibujo.
 - Con un porcentaje de 0, 63,8 y 100, la aguja apunta a la izquierda, a su valor y a la derecha.
 - Con 16 issues en Implementar y 1 en Bloqueada no se superponen las fichas y la rama. Con una ficha en cada una, la línea mide menos de alto que hoy.
@@ -141,6 +150,16 @@ Se pueden corregir antes de aprobar:
 - «Zona horaria» de la barra inferior y el título de la pestaña cambian también, para que digan lo mismo que la cabecera.
 - El título usa el estilo del rótulo pequeño, más grande por ser ahora el único.
 - El tamaño de las fichas y el límite de 15 visibles se quedan como están.
+
+## Revisión de los gráficos
+
+La maqueta se revisó con la guía `dataviz` el 2026-12-30. De ahí salen las barras continuas, la tabla, el recuadro, los números legibles en móvil y el hueco del Revisor en las especificaciones.
+
+- **Contraste de los textos:** 6,6:1 como mínimo sobre el fondo de tarjeta más claro (AA pide 4,5:1). No incluye el texto sobre rellenos de color.
+- **Planificador, Implementador y Revisor** se distinguen también con daltonismo (diferencia mínima de 12; el objetivo es 8).
+- **Aviso en «Avance»:** el verde y el naranja quedan en 7,3 con daltonismo. Vale porque cada valor lleva su nombre al lado; ese texto no se puede quitar.
+- **Los cinco agentes no se distinguen solo por el color** (Implementador y uno de los otros dos son casi iguales con daltonismo). El nombre y el icono van siempre con el color.
+- **Los colores son más claros** de lo que recomienda la guía para fondo oscuro. Se dejan así: es el aspecto de neón pedido.
 
 ## Sin comprobar
 

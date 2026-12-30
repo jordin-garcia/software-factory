@@ -63,7 +63,7 @@ QA('.cifra-clave').forEach((c, i) => {
   if (i < 3)
     c.append(
       svg(
-        `<svg width="56" height="56" viewBox="-30 -30 60 60" aria-hidden="true">${HX(0, 0, 24, ['#38bdf8', '#4ade80', '#fbbf24'][i], IK[i], i == 2, 1)}</svg>`,
+        `<svg width="56" height="56" viewBox="-30 -30 60 60" aria-hidden="true">${HX(0, 0, 24, ['#8fdcff', '#4ade80', '#8fdcff'][i], IK[i], i == 2, 1)}</svg>`,
       ),
     );
   else {
@@ -159,30 +159,122 @@ QA('.linea').forEach((L, n) => {
   const d = D.issues,
     W = 640,
     H = 230,
-    mx = Math.max(...d.map((q) => q.i + q.r + q.p)) * 1.05,
+    tot = (q) => q.i + q.r + q.p,
+    mx = Math.max(...d.map(tot)) * 1.12,
     x = (k) => 34 + (k * (W - 42)) / (d.length - 1),
     y = (v) => H - 24 - (v / mx) * (H - 34),
-    ln = (g) => d.map((q, k) => (k ? 'L' : 'M') + f(x(k)) + ' ' + f(y(g(q)))).join(''),
-    T = ln((q) => q.i + q.r + q.p),
-    V = ln((q) => q.r),
-    u = d.length - 1,
-    U = d[u];
+    nom = (q) => (q.p ? 'Especificación #' : 'Tarea #') + q.n,
+    T = d.map((q, k) => (k ? 'L' : 'M') + f(x(k)) + ' ' + f(y(tot(q)))).join('');
+  // Las especificaciones no pasan por el Revisor: no tienen punto en su línea, en lugar de caer a 0.
+  const V = d
+    .map((q, k) => [q, k])
+    .filter(([q]) => !q.p)
+    .map(([q, k], n) => (n ? 'L' : 'M') + f(x(k)) + ' ' + f(y(q.r)))
+    .join('');
   let g = '';
   for (let v = 0; v <= 2; v += 0.5)
-    g += `<path d="M34 ${f(y(v))}H${W - 8}" stroke="#17406f" stroke-dasharray="2 4"/><text x="27" y="${f(y(v) + 4)}" text-anchor="end" font-size="12" fill="#8fa9cc">${e2(v).slice(0, 3)}</text>`;
+    g += `<path d="M34 ${f(y(v))}H${W - 8}" stroke="#143256"/><text x="27" y="${f(y(v) + 4)}" text-anchor="end" font-size="12" fill="#9aabc9"${v % 1 ? ' class="fino"' : ''}>${e2(v).slice(0, 3)}</text>`;
   d.forEach((q, k) => {
     if (k % 6 == 0)
-      g += `<text x="${f(x(k))}" y="${H - 4}" text-anchor="middle" font-size="12" fill="#8fa9cc">#${q.n}</text>`;
+      g += `<text x="${f(x(k) + (k == d.length - 1 ? 8 : 0))}" y="${H - 4}" text-anchor="${k == d.length - 1 ? 'end' : 'middle'}" font-size="12" fill="#9aabc9"${k % 12 ? ' class="fino"' : ''}>#${q.n}</text>`;
   });
+  const km = d.reduce((m, q, k) => (tot(q) > tot(d[m]) ? k : m), 0),
+    u = d.length - 1,
+    pt = (k, v, c) =>
+      `<circle cx="${f(x(k))}" cy="${f(y(v))}" r="6" fill="#071430"/><circle cx="${f(x(k))}" cy="${f(y(v))}" r="4" fill="${c}"/>`;
   const G = svg(
-    `<svg class="grafico-linea" viewBox="0 0 ${W} ${H}" aria-hidden="true"><linearGradient id="ar" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1ea7ff" stop-opacity=".6"/><stop offset="1" stop-color="#1ea7ff" stop-opacity="0"/></linearGradient><linearGradient id="li" x1="0" x2="1"><stop offset="0" stop-color="#1c7cf0"/><stop offset="1" stop-color="#9beaff"/></linearGradient>${g}<path d="${T}L${W - 8} ${H - 24}L34 ${H - 24}Z" fill="url(#ar)"/><path d="${T}" fill="none" stroke="#1ea7ff" stroke-width="5" filter="url(#q3)" opacity=".9"/><path d="${T}" fill="none" stroke="url(#li)" stroke-width="2" stroke-linejoin="round"/><path d="${V}" fill="none" stroke="#fbbf24" stroke-width="4" opacity=".5" filter="url(#q3)"/><path d="${V}" fill="none" stroke="#fbbf24" stroke-width="1.5" stroke-linejoin="round"/><circle cx="${W - 8}" cy="${f(y(U.i + U.r + U.p))}" r="7" fill="#1ea7ff" filter="url(#q3)"/><circle cx="${W - 8}" cy="${f(y(U.i + U.r + U.p))}" r="3" fill="#fff"/></svg>`,
+    `<svg class="grafico-linea" viewBox="0 0 ${W} ${H}" aria-hidden="true"><linearGradient id="ar" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1ea7ff" stop-opacity=".3"/><stop offset="1" stop-color="#1ea7ff" stop-opacity="0"/></linearGradient>${g}<path d="${T}L${W - 8} ${H - 24}L34 ${H - 24}Z" fill="url(#ar)"/><path d="${T}" fill="none" stroke="#1ea7ff" stroke-width="6" filter="url(#q3)" opacity=".85"/><path d="${T}" fill="none" stroke="#e3f6ff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><path d="${V}" fill="none" stroke="#fbbf24" stroke-width="4" opacity=".45" filter="url(#q3)"/><path d="${V}" fill="none" stroke="#fbbf24" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>${pt(km, tot(d[km]), '#e3f6ff')}<text x="${f(x(km) - 10)}" y="${f(y(tot(d[km])) + 4)}" text-anchor="end" font-size="13" font-weight="600" fill="#e6f1ff">#${d[km].n} · ${e2(tot(d[km]))}</text>${pt(u, tot(d[u]), '#e3f6ff')}<g class="mira" visibility="hidden"><path stroke="#8fdcff" stroke-opacity=".7"/><circle r="4.5" fill="#e3f6ff" stroke="#071430" stroke-width="2"/><circle r="4.5" fill="#fbbf24" stroke="#071430" stroke-width="2"/></g></svg>`,
   );
-  const v = Q('.grafico-linea');
-  v.replaceWith(G);
-  G.insertAdjacentHTML(
+  const caja = document.createElement('div');
+  caja.className = 'caja-costo';
+  caja.tabIndex = 0;
+  caja.setAttribute('role', 'group');
+  caja.setAttribute(
+    'aria-label',
+    'Costo por issue. Con las flechas se recorre; todos los valores están en la tabla de debajo.',
+  );
+  Q('.grafico-linea').replaceWith(caja);
+  const glo = document.createElement('div');
+  glo.className = 'globo';
+  glo.setAttribute('role', 'status');
+  glo.hidden = true;
+  caja.append(G, glo);
+  caja.insertAdjacentHTML(
     'afterend',
-    '<p class="ley"><span><i style="background:#1ea7ff"></i>Total por issue, en USD</span><span><i style="background:#fbbf24"></i>Parte del Revisor</span></p>',
+    '<p class="ley"><span><i style="background:#e3f6ff"></i>Total por issue, en USD</span><span><i style="background:#fbbf24"></i>Parte del Revisor</span></p><details class="tabla-costo"><summary>Ver los ' +
+      d.length +
+      ' issues en una tabla</summary><div><table><thead><tr><th scope="col">Issue</th><th scope="col">Total</th><th scope="col">Revisor</th></tr></thead><tbody>' +
+      [...d]
+        .reverse()
+        .map(
+          (q) =>
+            '<tr><th scope="row">' +
+            nom(q) +
+            '</th><td>' +
+            e2(tot(q)) +
+            '</td><td>' +
+            (q.p ? '—' : e2(q.r)) +
+            '</td></tr>',
+        )
+        .join('') +
+      '</tbody></table></div></details>',
   );
+  let K = u;
+  const mira = Q('.mira', G),
+    ver = (k) => {
+      K = Math.max(0, Math.min(u, k));
+      const q = d[K],
+        [c1, c2] = QA('circle', mira);
+      mira.setAttribute('visibility', 'visible');
+      Q('path', mira).setAttribute('d', 'M' + f(x(K)) + ' 8V' + (H - 24));
+      c1.setAttribute('cx', x(K));
+      c1.setAttribute('cy', y(tot(q)));
+      c2.setAttribute('cx', x(K));
+      c2.setAttribute('cy', y(q.r));
+      c2.style.display = q.p ? 'none' : '';
+      glo.hidden = false;
+      glo.replaceChildren();
+      for (const [c, v, n] of [
+        [null, nom(q), ''],
+        ['#e3f6ff', e2(tot(q)) + ' USD', 'Total'],
+        ...(q.p ? [] : [['#fbbf24', e2(q.r) + ' USD', 'Revisor']]),
+      ]) {
+        const l = document.createElement('div');
+        if (c) {
+          const s = document.createElement('i');
+          s.style.background = c;
+          l.append(s);
+        }
+        const b = document.createElement(c ? 'strong' : 'span');
+        b.textContent = v;
+        l.append(b, ' ' + n);
+        glo.append(l);
+      }
+      const p = (x(K) / W) * 100;
+      glo.style.left = p + '%';
+      glo.style.transform = 'translateX(' + (p > 60 ? 'calc(-100% - 12px)' : '12px') + ')';
+    },
+    no = () => {
+      glo.hidden = true;
+      mira.setAttribute('visibility', 'hidden');
+    };
+  caja.onpointermove = (e) => {
+    const b = G.getBoundingClientRect();
+    ver(Math.round(((((e.clientX - b.left) / b.width) * W - 34) / (W - 42)) * u));
+  };
+  caja.onpointerleave = no;
+  caja.onfocus = () => {
+    if (caja.matches(':focus-visible')) ver(K);
+  };
+  caja.onblur = no;
+  caja.onkeydown = (e) => {
+    const s = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (s) {
+      e.preventDefault();
+      ver(K + s);
+    }
+    if (e.key == 'Escape') no();
+  };
 }
 {
   const t = { p: 0, i: 0, r: 0 };
@@ -233,7 +325,7 @@ QA('.barra-delegacion-relleno').forEach((b) => env(b, ''));
     ny = Math.cos(a) * 4;
   Q('.medidor-delegacion').replaceWith(
     svg(
-      `<svg class="medidor-delegacion" viewBox="0 0 260 158" aria-hidden="true"><linearGradient id="mg" gradientUnits="userSpaceOnUse" x1="34" x2="226" y1="0" y2="0"><stop offset="0" stop-color="#12a0ff"/><stop offset=".55" stop-color="#5fd0ff"/><stop offset="1" stop-color="#ff8a3d"/></linearGradient><path d="${ar(0, 100, 96)}" fill="none" stroke="#4a2a1c" stroke-width="17"/><path d="${ar(0, 100, 96)}" fill="none" stroke="#ff8a3d" stroke-opacity=".25" stroke-width="15"/><path d="${ar(0, v, 96)}" fill="none" stroke="#2fb0ff" stroke-width="17" filter="url(#q6)" opacity=".7"/><path d="${ar(0, v, 96)}" fill="none" stroke="url(#mg)" stroke-width="16"/><path d="${ar(0, v, 103)}" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="1.2"/>${t}<path d="M${q(84, mi).map(f)}L${q(108, mi).map(f)}" stroke="#fff" stroke-width="2.5"/><path d="M${f(X + nx)} ${f(Y + ny)}L${q(80, v).map(f)}L${f(X - nx)} ${f(Y - ny)}Z" fill="#ff8a3d"/><circle cx="${X}" cy="${Y}" r="7" fill="#04122c" stroke="#ff8a3d" stroke-width="2"/><text x="${X}" y="153" text-anchor="middle" font-size="24" font-weight="600" fill="#e6f1ff">${String(v).replace('.', ',')} %</text></svg>`,
+      `<svg class="medidor-delegacion" viewBox="-34 0 328 158" aria-hidden="true"><linearGradient id="mg" gradientUnits="userSpaceOnUse" x1="34" x2="226" y1="0" y2="0"><stop offset="0" stop-color="#12a0ff"/><stop offset=".55" stop-color="#5fd0ff"/><stop offset="1" stop-color="#ff8a3d"/></linearGradient><path d="${ar(0, 100, 96)}" fill="none" stroke="#4a2a1c" stroke-width="17"/><path d="${ar(0, 100, 96)}" fill="none" stroke="#ff8a3d" stroke-opacity=".25" stroke-width="15"/><path d="${ar(0, v, 96)}" fill="none" stroke="#2fb0ff" stroke-width="17" filter="url(#q6)" opacity=".7"/><path d="${ar(0, v, 96)}" fill="none" stroke="url(#mg)" stroke-width="16"/><path d="${ar(0, v, 103)}" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="1.2"/>${t}<path d="M${q(84, mi).map(f)}L${q(108, mi).map(f)}" stroke="#fff" stroke-width="2.5"/><text x="${f(q(113, mi)[0])}" y="${f(q(113, mi)[1] + 4)}" font-size="11" fill="#c3d5ee">mín. ${mi} %</text><path d="M${f(X + nx)} ${f(Y + ny)}L${q(80, v).map(f)}L${f(X - nx)} ${f(Y - ny)}Z" fill="#ff8a3d"/><circle cx="${X}" cy="${Y}" r="7" fill="#04122c" stroke="#ff8a3d" stroke-width="2"/><text x="${X}" y="153" text-anchor="middle" font-size="24" font-weight="600" fill="#e6f1ff">${String(v).replace('.', ',')} %</text></svg>`,
     ),
   );
 }
