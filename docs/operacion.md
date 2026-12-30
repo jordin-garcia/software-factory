@@ -679,6 +679,30 @@ gh api repos/$R/branches/main/protection/enforce_admins --jq .enabled
 
 Esto solo lo hace una persona, con su propia sesión. Ninguna credencial que llegue a un agente puede cambiar la protección. Anota en `supuestos.md` cuánto duró la ventana.
 
+## La protección de este repositorio
+
+`main` de `software-factory` está protegida desde el 2026-12-30, con menos que la de los proyectos:
+
+- Los cambios entran por PR, con `verificar`, `plantilla web-estatica` y `plantilla web-servidor` en verde. No se exige aprobación: GitHub no deja aprobar un PR propio.
+- No se puede borrar `main` ni reescribir su historial.
+- **No se aplica a los administradores** (`enforce_admins` desactivado). [Crear un proyecto](#crear-un-proyecto) sube el registro en `proyectos.json` directamente a `main` con `FACTORY_ADMIN_TOKEN`: con `enforce_admins`, el flujo fallaría con el proyecto ya creado y sin registrar. Antes de activarlo, haz que ese paso abra un PR.
+
+Por eso frena errores y credenciales con menos permisos, como la de la aplicación, pero no a quien tenga el token de administración.
+
+La pone o la cambia una persona, con su propia sesión. En una sola línea, que vale también en PowerShell:
+
+```
+gh api -X PUT repos/jordin-garcia/software-factory/branches/main/protection -F "required_status_checks[strict]=false" -f "required_status_checks[contexts][]=verificar" -f "required_status_checks[contexts][]=plantilla web-estatica" -f "required_status_checks[contexts][]=plantilla web-servidor" -F "required_pull_request_reviews[required_approving_review_count]=0" -F "enforce_admins=false" -F "restrictions=null" -F "allow_force_pushes=false" -F "allow_deletions=false"
+```
+
+Si cambias el nombre de un trabajo de `ci.yml` o añades una plantilla, actualiza aquí y en la protección la lista de checks: uno que ya no existe deja los PR esperando para siempre.
+
+Para quitarla:
+
+```
+gh api -X DELETE repos/jordin-garcia/software-factory/branches/main/protection
+```
+
 ## Qué se sabe que no funciona del todo
 
 Los riesgos aceptados y lo que no se ha visto en vivo están en [supuestos.md](supuestos.md) y en [pruebas-fase-2.md](pruebas-fase-2.md). Los más prácticos:
