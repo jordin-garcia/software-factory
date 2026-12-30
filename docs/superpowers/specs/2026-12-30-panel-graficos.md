@@ -1,6 +1,6 @@
 # Panel: gráficos nuevos
 
-**Estado:** pendiente de aprobación. La persona operadora vio la maqueta el 2026-12-30 y pidió cambios en el título y la hora, ya incluidos.
+**Estado:** aprobado el 2026-12-30. La persona operadora vio la maqueta el 2026-12-30 y pidió cambios en el título y la hora, ya incluidos.
 
 **Referencia visual:** [maqueta.html](2026-12-30-panel-graficos/maqueta.html), que se abre en el navegador. Su código de dibujo está en [orquestador.js](2026-12-30-panel-graficos/orquestador.js), [graficos.js](2026-12-30-panel-graficos/graficos.js) y [estilos.css](2026-12-30-panel-graficos/estilos.css). Es desechable: sirve para copiar formas, medidas y colores, no como código de producción.
 
