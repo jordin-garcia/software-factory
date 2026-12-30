@@ -32,7 +32,7 @@ El implementador no tiene red y solo lee el repositorio del panel y su tarea. Po
 
 El panel conserva todos sus bloques, datos y textos, y cambia el dibujo de sus gráficos por el de `docs/referencia-graficos/`: `orquestador.js` (la esfera y los agentes), `graficos.js` (los demás) y `estilos.css`. Son una referencia de formas, medidas y colores: se reescriben como componentes de React, sin copiar su manipulación del DOM ni su `innerHTML`.
 
-**Hazlo en 10 tareas, en este orden. Cada una, de 300 líneas cambiadas como mucho contando los tests:** el límite de la factory es de 400 para el PR entero y hay que dejar sitio para una ronda de cambios.
+**Hazlo en 10 tareas, en este orden. Cada una, de 300 líneas cambiadas como mucho contando los tests:** el límite de la factory es de 400 para el PR entero y hay que dejar sitio para una ronda de cambios. Plan breve: tiene que caber entero en un comentario. Cada tarea debe nombrar el archivo de `docs/referencia-graficos/` que necesita.
 
 1. **Textos de la cabecera y de la hora.**
 2. **Tarjetas y ancho de la página.**
