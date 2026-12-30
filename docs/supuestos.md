@@ -931,6 +931,8 @@ Tarea 6 del [plan de la plantilla con servidor](superpowers/plans/2026-12-25-web
 
 **Ventana de `enforce_admins` del 2026-12-30.** El [PR #87](https://github.com/jordin-garcia/panel/pull/87) de `panel`, con la referencia de dibujo de los gráficos nuevos y `minimatch` 11.0.31 por el aviso GHSA-p9q2-3w37-w9wr, lo fusionó la persona operadora a las 03:10:28 UTC (`8f0ce6d`). No se anotó a qué hora se abrió la ventana. La API confirma que `enforce_admins` volvió a quedar activo. Antes, un agente autorizado por la persona operadora intentó abrirla y el proxy de su sesión lo rechazó con un 403, sin cambiar nada.
 
+**Segunda ventana de `enforce_admins` del 2026-12-30.** El [PR #116](https://github.com/jordin-garcia/panel/pull/116) de `panel`, que borra la referencia de dibujo al terminar el rediseño (912 líneas, más que el máximo de la factory), lo fusionó la persona operadora a las 06:59:10 UTC (`f65ff34`). No se anotó a qué hora se abrió la ventana ni a cuál se cerró. La API confirma que `enforce_admins` volvió a quedar activo.
+
 ## Vista previa por PR (fase 4, 2026-12-27)
 
 Tarea 7 del [plan de la plantilla con servidor](superpowers/plans/2026-12-25-web-con-servidor.md). Se probó en local, sin cuentas ni claves: los scripts enteros con Neon, GitHub y `/salud` de mentira, y `wrangler preview` y `wrangler preview delete` de la versión 4.177.0 contra una API falsa. **Contra Cloudflare y Neon no se ha probado:** lo hace la tarea 9.
